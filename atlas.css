@@ -1,0 +1,95 @@
+/* Pacific Rush • full region map */
+#overlay:has(#regionPanel:not([hidden])) {
+ background:linear-gradient(125deg,#091726f7,#12202af5 68%,#0b131df7);
+ padding:4vh 4vw;
+ backdrop-filter:blur(12px);
+}
+#overlay:has(#regionPanel:not([hidden])) #mapPanel { display:none }
+#regionPanel {
+ width:min(100%,1480px);height:90vh;height:90dvh;min-height:335px;
+ margin:auto;padding:0;display:grid;grid-template-columns:clamp(300px,27vw,410px) 1fr;
+ gap:clamp(24px,3.7vw,72px);align-items:stretch;
+}
+#regionPanel button {margin:0;min-height:0;font-size:15px;height:44px;justify-content:center;gap:7px;padding:0 12px}
+#regionPanel button svg {width:17px;height:17px}
+#regionPanel button:disabled {opacity:.4;cursor:default}
+#regionPanel button:focus-visible {outline-offset:-3px}
+.atlasSidebar {display:flex;flex-direction:column;min-height:0;min-width:0;gap:clamp(10px,1.7vh,22px)}
+.atlasNav,.atlasActions {display:flex;align-items:center;gap:8px;flex:none}
+#regionPanel .atlasNav button {color:#d8e3ee;width:auto;font-size:14px;height:36px;padding:0 10px}
+#regionPanel #atlasCity svg {transform:rotate(180deg)}
+#regionPanel #atlasClose {margin-left:auto}
+.atlasNav kbd {padding:2px;height:18px;font-size:10px;min-width:25px}
+.atlasHeading h1 {margin:5px 0 0;font-size:clamp(31px,3.35vw,53px)}
+.atlasHeading small {font-size:11px}
+.atlasList {
+ min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+ scrollbar-color:#60737f transparent;padding-right:6px;touch-action:pan-y;
+}
+#regionPanel .atlasPlace {
+ padding:10px;gap:11px;background:none;border-radius:6px;text-align:left;
+ justify-content:flex-start;font-size:16px;backdrop-filter:none;height:clamp(42px,5.65vh,60px);
+}
+#regionPanel .atlasPlace:hover {background:#ffffff0f}
+#regionPanel .atlasPlace[aria-pressed=true] {background:#ffca2818;color:var(--gold)}
+.atlasPlace strong {
+ flex:none;font:700 12px var(--face);width:26px;height:26px;display:grid;place-items:center;
+ border-radius:100%;background:#ffffff12;color:#c4d3de;
+}
+.atlasPlace[aria-pressed=true] strong {background:var(--gold);color:var(--ink)}
+.atlasPlace span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.atlasPlace em {margin-left:auto;color:#bac7d5;font:400 13px var(--face);white-space:nowrap;font-variant-numeric:tabular-nums}
+.atlasChoice {flex:none;min-width:0;border-top:1px solid #ffffff2b;padding-top:clamp(10px,1.9vh,22px)}
+.atlasChoice h2 {margin:0 0 4px;font:700 clamp(18px,1.7vw,25px) var(--face);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.atlasChoice p {margin:0;color:#b5c7d7;font-size:15px;line-height:1.35}
+#regionPanel .atlasActions button {padding:0 8px;white-space:nowrap}
+#regionPanel .atlasActions button:disabled {display:none}
+.atlasSheet {
+ position:relative;overflow:hidden;min-width:0;min-height:0;background:#101d2b;
+ border:1px solid #99acc338;border-radius:16px;box-shadow:0 12px 65px #0003;
+}
+#regionCanvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:crosshair}
+#regionCanvas:active {cursor:grabbing}
+.atlasTools {position:absolute;top:14px;right:14px;display:flex;gap:5px;flex-direction:column}
+#regionPanel .atlasTools button {
+ width:40px;height:40px;padding:0;border:1px solid #ffffff26;font:500 24px/1 var(--face);
+ background:#091620e6;backdrop-filter:blur(4px)
+}
+#regionPanel .atlasTools button:hover {color:var(--gold)}
+.atlasTools button:nth-child(3){margin-top:5px!important}
+.atlasNote {
+ pointer-events:none;position:absolute;bottom:0;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:13px;
+ color:#f7fbff;background:#081723e0;padding:7px 10px 5px;border-radius:6px;
+}
+@media(max-width:990px){
+ #regionPanel{grid-template-columns:285px 1fr;gap:18px}
+ #regionPanel .atlasPlace {font-size:14px;gap:8px;padding:8px}
+ .atlasNote {display:none}
+}
+@media(max-width:760px) and (min-height:561px){
+ #overlay:has(#regionPanel:not([hidden])){padding:12px 14px}
+ #regionPanel{height:calc(100dvh - 24px);grid-template-columns:1fr;grid-template-rows:36px minmax(215px,1fr) auto auto auto;gap:11px;min-height:475px}
+ .atlasSidebar{display:contents}
+ .atlasHeading{display:none}
+ .atlasNav{grid-row:1}
+ .atlasSheet{grid-row:2}
+ .atlasTools{top:12px;flex-direction:row}
+ .atlasTools button:nth-child(3){margin:0!important}
+ .atlasList{grid-row:3;display:flex;gap:6px;overflow-x:auto;touch-action:pan-x;padding:0 0 4px;scrollbar-width:none}
+ #regionPanel .atlasPlace {flex:none;background:#ffffff0a;width:auto;padding:0 12px}
+ .atlasPlace em{display:none}
+ .atlasChoice{grid-row:4;padding:0;border:0}
+ .atlasChoice p{font-size:13px}
+ .atlasActions{grid-row:5}
+}
+@media(max-height:560px){
+ #overlay:has(#regionPanel:not([hidden])){padding:10px}
+ #regionPanel {height:calc(100dvh - 20px);min-height:276px;grid-template-columns:min(42vw,300px) 1fr;gap:10px}
+ .atlasSidebar{gap:8px}
+ .atlasHeading,.atlasChoice p,.atlasNote,.atlasActions svg,.atlasNav kbd{display:none}
+ #regionPanel .atlasActions button,#regionPanel .atlasNav button {font-size:13px;height:36px}
+ #regionPanel .atlasTools button{height:33px;width:33px}
+ .atlasTools{right:8px;top:8px}
+ .atlasChoice{padding-top:6px}
+ .atlasChoice h2{font-size:16px;margin:0}
+}

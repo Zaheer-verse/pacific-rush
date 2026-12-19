@@ -1,0 +1,57 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {spawn, makeWorld} = require('./drive.js');
+const {exit, walk, near} = require('./foot.js');
+const dt = 1/120;
+const car = spawn(), before = {...car};
+const world = makeWorld();
+function go(p, seconds, forward, turn=0, run=false, w=world, cars=[]) {
+  for(let i=0;i<seconds/dt;i++) walk(p,car,cars,w,dt,{forward,turn,run});
+}
+const driver = exit(car,world,[]);
+assert(driver.x < car.x && near(driver,car));
+assert.deepEqual(car,before);
+const alt = makeWorld();
+alt.box(car.x-2,car.z,1.6,6);
+assert(exit(car,alt,[]).x > car.x);
+assert.equal(exit(car,alt,[spawn(car.x+2,car.z)]),null);
+assert(exit(car,world,[spawn(car.x-2,car.z)]).x > car.x);
+const rotated = spawn(36,0,-Math.PI/2);
+assert(exit(rotated,world,[]).z < rotated.z);
+assert(near(spawn(car.x+4.5,car.z),car));
+assert(!near(spawn(car.x+4.51,car.z),car));
+go(driver,2,1);
+assert(Math.abs(driver.v-2.1)<.01 && driver.z < 62);
+go(driver,2,1,0,true);
+assert(Math.abs(driver.v-5.6)<.01 && !near(driver,car));
+go(driver,1,0);
+const z = driver.z;
+go(driver,.5,0,1);
+assert(driver.yaw > 1 && Math.abs(driver.z-z)<.002);
+go(driver,1,-1);
+assert(driver.x>2 && driver.v<0);
+const blocked = spawn(car.x,car.z+6);
+go(blocked,2,1,0,true);
+assert(blocked.z > car.z+2.45 && blocked.v < .01);
+const w = makeWorld();
+w.box(2,25,4,1);
+w.pole(7,25,.28);
+for(const x of [2,7]){
+  const p=spawn(x,30);
+  go(p,2,1,0,true,w);
+  assert(p.z>25.5 && p.v<.01);
+}
+const pedestrian=spawn(0,12);
+go(pedestrian,2,1,0,true,world,[spawn(0,6,-Math.PI/2)]);
+assert(pedestrian.z>7.25 && pedestrian.v<.01);
+const wall=makeWorld(),along=spawn(10,20,Math.PI/4);
+wall.box(8,20,2,40);
+go(along,2,1,0,true,wall);
+assert(along.x>=9.31 && along.z<14 && along.v>3, 'Slide freely along a wall');
+const beach=spawn(-8,0,Math.PI/2);
+go(beach,2,1,0,true);
+assert(beach.x < -12 && beach.x >= -12.75 && beach.ground>.11);
+go(beach,2,-1,0,true);
+assert(beach.x > -9 && beach.ground < .01);
+assert.deepEqual(car,before);
+console.log('Driver exits, walking, running, re-entry, road edges and collision tests passed.');

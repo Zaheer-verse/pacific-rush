@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+ <title>Pacific Rush • Santa Palma</title>
+ <link rel="stylesheet" href="rush.css">
+ <link rel="stylesheet" href="atlas.css">
+</head>
+<body data-mode="free">
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+ <defs>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="M4 22V3h16v12H4"/><path fill="currentColor" d="M4 3h4v4H4zm4 4h4v4H8zm4-4h4v4h-4zm4 4h4v4h-4zM4 11h4v4H4zm8 0h4v4h-4z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13zm0-10a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path fill="currentColor" d="M2 9h4l6-5v16l-6-5H2z"/><path stroke="currentColor" d="M15 8q4 4 0 8m3-11q7 7 0 14" fill="none" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-off" viewBox="0 0 24 24"><path fill="currentColor" d="M2 9h4l6-5v16l-6-5H2z"/><path stroke="currentColor" d="M16 9l6 6m0-6-6 6" fill="none" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M2.5 5.5 9 3l6 2.5L21.5 3v15.5L15 21l-6-2.5L2.5 21zM9 3v15.5M15 5.5V21"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M5 4h5v16H5zm9 0h5v16h-5z"/></symbol>
+  <symbol id="i-nav" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1 2 22l10-5 10 5z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2.4" fill="none"/></symbol>
+ </defs>
+</svg>
+<main id="game">
+ <canvas id="scene" aria-label="Drive through Santa Palma"></canvas>
+ <div id="bloom"></div>
+ <div id="shade"></div>
+ <div id="hud">
+  <header>
+   <div class="identity">
+    <div class="logo"><i></i><i></i><i></i>PACIFIC<span>RUSH</span></div>
+    <div id="context"><i></i>FREE DRIVE</div>
+   </div>
+   <nav class="controls">
+    <button id="climate" aria-label="Advance time or change weather"><b id="worldTime">17:22</b><span id="skyNow">Clear</span></button>
+    <button id="explore" title="Explore Costa Dorada (N)" aria-label="Regional map"><svg><use href="#i-nav"/></svg><span>Region</span><kbd>N</kbd></button>
+    <button id="audio" title="Sound (V)" aria-label="Toggle sound"><svg><use href="#i-sound"/></svg></button>
+    <button id="map" title="City map (M)" aria-label="Map"><svg><use href="#i-map"/></svg><kbd>M</kbd></button>
+    <button id="pause" title="Pause (Esc)" aria-label="Pause"><svg><use href="#i-pause"/></svg><kbd>ESC</kbd></button>
+   </nav>
+  </header>
+  <div id="timing" hidden><strong id="timer"></strong><small id="checkpoints"></small></div>
+  <aside id="runStats" hidden>
+   <small id="runName"></small>
+   <strong id="peak"></strong>
+   <div id="split"></div>
+   <div class="runActions"><button id="testRetry">Retry <kbd>R</kbd></button><button id="testGarage">Garage <kbd>G</kbd></button></div>
+  </aside>
+  <button id="challenge" title="Start a time trial">
+   <span class="flag"><svg><use href="#i-flag"/></svg></span>
+   <span><small>TIME TRIAL</small><b id="eventName">Coastal Sprint</b></span>
+   <kbd>ENTER</kbd>
+  </button>
+  <button id="radar" aria-label="Open city map">
+   <canvas id="mini" width="440" height="440"></canvas>
+   <span id="location"><svg><use href="#i-pin"/></svg><span id="district"></span><span id="street"></span></span>
+  </button>
+  <div id="instruments">
+   <canvas id="tach" width="552" height="464"></canvas>
+   <div id="readout">
+    <div id="speed">000</div>
+    <div id="units"><b id="gear">N</b> KM/H</div>
+   </div>
+  </div>
+  <footer id="tips"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Drive</span><span><kbd>SPACE</kbd> Handbrake</span><span><kbd>F</kbd> Exit car</span><span><kbd>C</kbd> Camera</span><span><kbd>R</kbd> Reset</span></footer>
+  <footer id="walking" hidden><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Walk</span><span><kbd>SHIFT</kbd> Run</span></footer>
+  <button id="enter" hidden><kbd>E</kbd><span></span></button>
+  <button id="parking" hidden><kbd>F</kbd><span>Enter car</span></button>
+  <div id="marker" hidden><strong></strong><i></i></div>
+  <div id="callout" hidden></div><div id="note" hidden></div>
+  <div id="touch">
+   <div><button data-key="KeyA" aria-label="Left">‹</button><button data-key="KeyD" aria-label="Right">›</button></div>
+   <div><button data-key="Space">HB</button><button data-key="KeyS">BRK</button><button data-key="KeyW">GAS</button></div>
+  </div>
+ </div>
+ <div id="overlay" hidden>
+  <article id="menu" hidden>
+   <small>PACIFIC RUSH &nbsp; / &nbsp; SANTA PALMA</small>
+   <h1>Paused</h1>
+   <button id="resume" class="primary">Resume <kbd>ESC</kbd></button>
+   <button id="quit">End time trial</button>
+   <button id="cityMap">City map <kbd>M</kbd></button>
+   <button id="countryMap">Explore region <kbd>N</kbd></button>
+   <button id="openGarage">Garage <kbd>G</kbd></button>
+   <button id="door">Exit car <kbd>F</kbd></button>
+   <div class="quick"><button id="camera">Camera <kbd>C</kbd></button><button id="recover">Recover <kbd>R</kbd></button></div>
+   <div class="quick skyOptions"><button id="skip">Time <b></b></button><button id="forecast">Weather <b></b></button></div>
+   <button id="settings">Graphics <b>Auto</b></button>
+   <button id="mute">Sound <b>On</b></button>
+   <button id="help">Controls <svg><use href="#i-arrow"/></svg></button>
+  </article>
+  <article id="helpPanel" hidden>
+   <small>DRIVER GUIDE</small><h1>Controls</h1>
+   <dl>
+    <dt>Accelerate &amp; steer</dt><dd>W A D / ↑ ← →</dd>
+    <dt>Brake or reverse</dt><dd>S / ↓</dd>
+    <dt>Handbrake</dt><dd>Space</dd>
+    <dt>Change camera</dt><dd>C</dd>
+    <dt>Look around</dt><dd>Drag</dd>
+    <dt>Look back</dt><dd>Hold B</dd>
+    <dt>Enter or leave building</dt><dd>E</dd>
+    <dt>Skip time / weather</dt><dd>T / Y</dd>
+    <dt>Get in or out</dt><dd>F</dd>
+    <dt>Run on foot</dt><dd>Shift</dd>
+    <dt>Recover car</dt><dd>R</dd>
+    <dt>Quick time trial</dt><dd>Enter</dd>
+    <dt>Map &amp; events</dt><dd>M</dd>
+    <dt>Regional travel</dt><dd>N</dd>
+    <dt>Garage</dt><dd>G</dd>
+    <dt>Speed run in garage</dt><dd>H</dd>
+    <dt>Sound</dt><dd>V</dd>
+   </dl>
+   <button data-back class="primary">Back <kbd>ESC</kbd></button>
+  </article>
+  <article id="mapPanel" hidden>
+   <div class="mapMenu">
+    <small>CITY MAP</small><h1>Santa Palma</h1>
+    <p id="mapHint">Click a road to set a waypoint, or start a time trial.</p>
+    <div id="events"></div>
+    <div id="places"><small>VISIT ON FOOT</small><div id="visits"></div></div>
+    <button id="mapRegion">Explore Costa Dorada <kbd>N</kbd></button>
+    <button id="clear" hidden>Clear waypoint</button>
+    <button data-back class="primary">Back <kbd>M</kbd></button>
+   </div>
+   <canvas id="atlas" width="1000" height="1500" aria-label="Santa Palma road map"></canvas>
+  </article>
+  <article id="garage" hidden>
+   <small>GARAGE &nbsp; / &nbsp; DRAG TO ROTATE</small>
+   <h1 id="model"></h1>
+   <div id="specs"></div>
+   <div class="cars" aria-label="Hypercars and superbikes"></div>
+   <small class="originalsTitle">PACIFIC ORIGINALS</small>
+   <div class="cars originals" aria-label="Pacific Originals"></div>
+   <div id="paints"></div>
+   <div class="garageActions"><button data-back class="primary">Drive <kbd>G</kbd></button><button id="testRun">Speed run <kbd>H</kbd></button></div>
+  </article>
+  <article id="finish" hidden>
+   <small id="result"></small>
+   <h1 id="resultTime"></h1>
+   <p id="record"></p>
+   <button id="again" class="primary">Retry <kbd>ENTER</kbd></button>
+   <button id="next">Next event</button>
+   <button id="leave">Free drive <kbd>ESC</kbd></button>
+  </article>
+ </div>
+ <div id="loader"><div class="logo"><i></i><i></i><i></i>PACIFIC<span>RUSH</span></div><span id="loadText">LOADING SANTA PALMA</span><div class="progress"></div></div>
+</main>
+<script src="vendor/three.js"></script>
+<script src="drive.js"></script>
+<script src="region.js"></script>
+<script src="regional-traffic.js"></script>
+<script src="highway.js"></script>
+<script src="land.js"></script>
+<script src="walker.js"></script>
+<script src="foot.js"></script>
+<script src="coast.js"></script>
+<script src="architecture.js"></script>
+<script src="f80.js"></script>
+<script src="chiron.js"></script>
+<script src="superbikes.js"></script>
+<script src="vehicles.js"></script>
+<script src="weather.js"></script>
+<script src="interiors.js"></script>
+<script src="room-people.js"></script>
+<script src="effects.js"></script>
+<script src="horizon.js"></script>
+<script src="streetscape.js"></script>
+<script src="speedway.js"></script>
+<script src="view.js"></script>
+<script src="dash.js"></script>
+<script src="atlas.js"></script>
+<script src="sound.js"></script>
+<script src="play.js"></script>
+</body>
+</html>
