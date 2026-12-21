@@ -220,9 +220,9 @@
   blade.position.set(0,.855,2.154);struts.position.copy(blade.position);
   body.add(blade,struts);
   let lift=0,angle=0;
-  function update(dt,speed,steer,brake){
+  function update(dt,speed,steer,brake,reset){
    const v=abs(speed),airBrake=brake&&v>16;
-   const f=1-exp(-min(dt,.1)*(airBrake?9:3));
+   const f=reset?1:1-exp(-min(dt,.1)*(airBrake?9:3));
    lift=mix(lift,airBrake?.172:.097*smooth((v-23)/17),f);
    angle=mix(angle,airBrake?-.77:-.072*smooth((v-23)/17),f);
    blade.position.y=struts.position.y=.855+lift;

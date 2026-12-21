@@ -6,6 +6,7 @@
  <title>Pacific Rush • Santa Palma</title>
  <link rel="stylesheet" href="rush.css">
  <link rel="stylesheet" href="atlas.css">
+ <link rel="stylesheet" href="hydrated.css">
 </head>
 <body data-mode="free">
 <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -15,6 +16,8 @@
   <symbol id="i-sound" viewBox="0 0 24 24"><path fill="currentColor" d="M2 9h4l6-5v16l-6-5H2z"/><path stroke="currentColor" d="M15 8q4 4 0 8m3-11q7 7 0 14" fill="none" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-off" viewBox="0 0 24 24"><path fill="currentColor" d="M2 9h4l6-5v16l-6-5H2z"/><path stroke="currentColor" d="M16 9l6 6m0-6-6 6" fill="none" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M2.5 5.5 9 3l6 2.5L21.5 3v15.5L15 21l-6-2.5L2.5 21zM9 3v15.5M15 5.5V21"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" d="M9 4H4v5M15 4h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path fill="currentColor" d="M5 4h5v16H5zm9 0h5v16h-5z"/></symbol>
   <symbol id="i-nav" viewBox="0 0 24 24"><path fill="currentColor" d="M12 1 2 22l10-5 10 5z"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="2.4" fill="none"/></symbol>
@@ -32,9 +35,11 @@
    </div>
    <nav class="controls">
     <button id="climate" aria-label="Advance time or change weather"><b id="worldTime">17:22</b><span id="skyNow">Clear</span></button>
+    <button id="chaseNow" title="Two-player police chase (J)">Hydrated Sea <kbd>J</kbd></button>
     <button id="explore" title="Explore Costa Dorada (N)" aria-label="Regional map"><svg><use href="#i-nav"/></svg><span>Region</span><kbd>N</kbd></button>
     <button id="audio" title="Sound (V)" aria-label="Toggle sound"><svg><use href="#i-sound"/></svg></button>
     <button id="map" title="City map (M)" aria-label="Map"><svg><use href="#i-map"/></svg><kbd>M</kbd></button>
+    <button id="fullscreen" data-fullscreen aria-label="Enter fullscreen" title="Enter fullscreen (Alt + Enter)"><svg><use href="#i-full"/></svg></button>
     <button id="pause" title="Pause (Esc)" aria-label="Pause"><svg><use href="#i-pause"/></svg><kbd>ESC</kbd></button>
    </nav>
   </header>
@@ -72,11 +77,47 @@
    <div><button data-key="Space">HB</button><button data-key="KeyS">BRK</button><button data-key="KeyW">GAS</button></div>
   </div>
  </div>
+ <section id="sea" hidden>
+  <div class="seaHalf" id="seaP0">
+   <div class="seaRole"><span>P1</span><b></b><small></small></div>
+   <div class="seaMini"><canvas width="232" height="232"></canvas><em></em></div>
+   <div class="seaSpeed"><strong>0</strong> KM/H</div>
+   <div class="seaTarget"><i></i><span></span></div>
+   <div class="seaKeys">W A S D &nbsp; / &nbsp; Z</div>
+  </div>
+  <div class="seaHalf" id="seaP1">
+   <div class="seaRole"><span>P2</span><b></b><small></small></div>
+   <div class="seaMini"><canvas width="232" height="232"></canvas><em></em></div>
+   <div class="seaSpeed"><strong>0</strong> KM/H</div>
+   <div class="seaTarget"><i></i><span></span></div>
+   <div class="seaKeys">↑ ← ↓ → &nbsp; / &nbsp; SPACE</div>
+  </div>
+  <div id="seaClock"><small id="seaRound"></small><b id="seaTime"></b></div>
+  <button id="seaLayout" title="Change split screen (L)" aria-label="Change split screen" aria-keyshortcuts="L"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.9"/><path id="seaDivider" d="M12 4v16" stroke="currentColor" stroke-width="2"/></svg></button>
+  <button id="seaFull" data-fullscreen aria-label="Enter fullscreen"><svg><use href="#i-full"/></svg></button>
+  <button id="seaPause" aria-label="Pause chase">Ⅱ</button>
+  <div id="seaBanner" hidden role="status"><strong></strong><span class="seaBannerDetail"></span></div>
+  <div id="seaDialog" hidden role="dialog" aria-modal="true" aria-labelledby="seaTitle">
+   <div>
+    <button id="seaDialogFull" data-fullscreen aria-label="Enter fullscreen"><svg><use href="#i-full"/></svg></button>
+    <small>LOCAL MULTIPLAYER &nbsp; / &nbsp; 2 DRIVERS</small>
+    <h1 id="seaTitle"></h1><p id="seaNote"></p>
+    <div id="seaGuide"><div><b>PLAYER 1</b><span>W A S D</span>Brake &nbsp; <kbd>Z</kbd><br>Drift &nbsp; <kbd>X</kbd><div class="padName" hidden></div></div><div><b>PLAYER 2</b><span>↑ ← ↓ →</span>Brake &nbsp; <kbd>SPACE</kbd><br>Drift &nbsp; <kbd>R SHIFT</kbd><div class="padName" hidden></div></div></div>
+    <table id="seaResults" hidden aria-label="Capture times by round">
+     <thead><tr><th>Driver</th><th>R1</th><th>R2</th><th>R3</th><th>Caught</th></tr></thead>
+     <tbody><tr><th>P1</th><td></td><td></td><td></td><td></td></tr><tr><th>P2</th><td></td><td></td><td></td><td></td></tr></tbody>
+    </table>
+    <button id="seaDialogLayout" aria-keyshortcuts="L">Split screen · Auto (L)</button>
+    <div class="seaActions"><button id="seaGo">Start match</button><button id="seaExit">Free drive</button></div>
+   </div>
+  </div>
+ </section>
  <div id="overlay" hidden>
   <article id="menu" hidden>
    <small>PACIFIC RUSH &nbsp; / &nbsp; SANTA PALMA</small>
    <h1>Paused</h1>
    <button id="resume" class="primary">Resume <kbd>ESC</kbd></button>
+   <button id="playSea">Hydrated Sea · 2 players <kbd>J</kbd></button>
    <button id="quit">End time trial</button>
    <button id="cityMap">City map <kbd>M</kbd></button>
    <button id="countryMap">Explore region <kbd>N</kbd></button>
@@ -84,14 +125,16 @@
    <button id="door">Exit car <kbd>F</kbd></button>
    <div class="quick"><button id="camera">Camera <kbd>C</kbd></button><button id="recover">Recover <kbd>R</kbd></button></div>
    <div class="quick skyOptions"><button id="skip">Time <b></b></button><button id="forecast">Weather <b></b></button></div>
-   <button id="settings">Graphics <b>Auto</b></button>
-   <button id="mute">Sound <b>On</b></button>
+   <button id="menuFull" data-fullscreen><span>Enter fullscreen</span><kbd>ALT + ENTER</kbd></button>
+   <button id="ultraResolution" hidden title="Adjust the 3D resolution to keep motion smooth">Ultra resolution <b>Adaptive</b></button>
+   <div class="quick displayOptions"><button id="settings">Graphics <b>Auto</b></button><button id="mute">Sound <b>On</b></button></div>
    <button id="help">Controls <svg><use href="#i-arrow"/></svg></button>
   </article>
   <article id="helpPanel" hidden>
    <small>DRIVER GUIDE</small><h1>Controls</h1>
    <dl>
     <dt>Accelerate &amp; steer</dt><dd>W A D / ↑ ← →</dd>
+    <dt>Brake and hold</dt><dd>Z</dd>
     <dt>Brake or reverse</dt><dd>S / ↓</dd>
     <dt>Handbrake</dt><dd>Space</dd>
     <dt>Change camera</dt><dd>C</dd>
@@ -105,8 +148,11 @@
     <dt>Quick time trial</dt><dd>Enter</dd>
     <dt>Map &amp; events</dt><dd>M</dd>
     <dt>Regional travel</dt><dd>N</dd>
+    <dt>Hydrated Sea · 2 players</dt><dd>J</dd>
     <dt>Garage</dt><dd>G</dd>
     <dt>Speed run in garage</dt><dd>H</dd>
+    <dt>Fullscreen</dt><dd>Alt + Enter</dd>
+    <dt>Pause or resume</dt><dd>P</dd>
     <dt>Sound</dt><dd>V</dd>
    </dl>
    <button data-back class="primary">Back <kbd>ESC</kbd></button>
@@ -142,6 +188,7 @@
    <button id="leave">Free drive <kbd>ESC</kbd></button>
   </article>
  </div>
+ <div id="displayNotice" hidden role="status"></div>
  <div id="loader"><div class="logo"><i></i><i></i><i></i>PACIFIC<span>RUSH</span></div><span id="loadText">LOADING SANTA PALMA</span><div class="progress"></div></div>
 </main>
 <script src="vendor/three.js"></script>
@@ -165,10 +212,21 @@
 <script src="horizon.js"></script>
 <script src="streetscape.js"></script>
 <script src="speedway.js"></script>
+<script src="smooth.js"></script>
+<script src="finish.js"></script>
 <script src="view.js"></script>
 <script src="dash.js"></script>
 <script src="atlas.js"></script>
+<script src="sounds-bank.js"></script>
 <script src="sound.js"></script>
+<script src="audio-import.js"></script>
+<script src="metro-foliage.js"></script>
+<script src="metro-life.js"></script>
+<script src="metro-streets.js"></script>
+<script src="metro-buildings.js"></script>
+<script src="pursuit.js"></script>
+<script src="hydrated.js"></script>
+<script src="fullscreen.js"></script>
 <script src="play.js"></script>
 </body>
 </html>

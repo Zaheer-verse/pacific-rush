@@ -80,23 +80,26 @@
  function makeRoadTraffic(region){
   let seed=5099,lastX=Infinity,lastZ=Infinity,resupply=0;
   const rand=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);
-  const cars=Array.from({length:14},(_,id)=>({
+  const cars=Array.from({length:36},(_,id)=>({
    id,type:['gt','sedan','suv','sport','muscle'][id%5],x:-1e5,z:-1e5,v:0,ground:0,pitch:0,yaw:0,braking:false,hidden:true,speed:.91+rand()*.18
   }));
   function replenish(p,parked,teleport){
-   const available=region.segments(p.x,p.z,475);
+   const city=region.inMetro(p.x,p.z);
+   const radius=city?310:475;
+   const limit=city?cars.length:14;
+   const available=region.segments(p.x,p.z,radius);
    if(!available.length)return;
    // At warm start a few drivers are already oncoming. During travel, only
    // populate segments beyond the view range so a car cannot pop into a lane.
    let slot=0;
-   for(let trial=0;trial<105;trial++){
-    while(slot<cars.length&&!cars[slot].hidden)slot++;
-    if(slot===cars.length)break;
+   for(let trial=0;trial<(city?200:105);trial++){
+    while(slot<limit&&!cars[slot].hidden)slot++;
+    if(slot===limit)break;
     const a=cars[slot],s=available[Math.floor(rand()*available.length)];
     const x=(s.ax+s.bx)*.5,z=(s.az+s.bz)*.5;
     if(x<674 || s.road.kind==='ramp' && rand()<.66) continue;
     const dist=hypot(x-p.x,z-p.z);
-    if(dist<(teleport?70:258)||dist>470)continue;
+    if(dist<(teleport?70:city?202:258)||dist>radius-5)continue;
     a.dir=rand()<.5?-1:1;
     a.outer=rand()>.5;
     a.road=s.road;a.d=s.start+.5*s.len;
@@ -105,16 +108,18 @@
     itinerary(a);pose(a);
     if(dist<196&&(-sin(p.yaw)*a.fx-cos(p.yaw)*a.fz)>.2)continue;
     if(!clearOf(a,parked,26)||cars.some(b=>!clearOf(a,b,24)))continue;
-    a.hidden=false;a.braking=false;a.shove=a.offset=a.stun=a.twist=a.skew=a.hazard=a.indicator=a.steer=0;a.v=12*a.speed;
+    a.hidden=false;a.braking=false;a.accel=a.shove=a.offset=a.stun=a.twist=a.skew=a.hazard=a.indicator=a.steer=0;a.v=12*a.speed;
    }
   }
   function update(dt,p,parked,wet=0){
    const teleport=(p.x-lastX)**2+(p.z-lastZ)**2>140**2;
    lastX=p.x;lastZ=p.z;
+   const city=region.inMetro(p.x,p.z);
    let missing=false;
+   const grip=1-.22*wet,headway=1.36+.47*wet;
    for(const a of cars){
-    if(teleport || (a.x-p.x)**2+(a.z-p.z)**2>557**2 || p.x<248)a.hidden=true;
-    missing||=a.hidden;
+    if(teleport || (a.x-p.x)**2+(a.z-p.z)**2>(city?360:557)**2 || p.x<248)a.hidden=true;
+    missing||=a.hidden&&(city||a.id<14);
    }
    if(p.x<248){resupply=0;return}
    resupply-=dt;
@@ -126,18 +131,25 @@
     root.Drive.dampImpact(a,dt);
     a.indicator=a.next.cosAngle<.9&&a.end-a.d<a.turnRadius+Math.max(18,a.v*2.1)?a.next.signal:0;
     const urban=a.road.len<=135,fast=a.road.kind==='highway'||a.road.kind==='bridge';
-    let target=a.speed*(1-.18*wet)*(urban?12:fast?23:a.road.kind==='ramp'?15:18);
+    let target=a.speed*(1-.18*wet)*(urban?12:fast?23:a.road.kind==='ramp'?15:18),urgent=false;
     if(a.next.cosAngle<.93){
      target=min(target,Math.sqrt((a.next.cosAngle<-.95?14:47)+10*max(0,a.end-a.d-a.turnRadius)));
     }
     function avoid(b,player){
      if(!b||b===a||b.hidden||abs(a.ground-b.ground)>3.4)return;
      const dx=b.x-a.x,dz=b.z-a.z,forward=dx*a.fx+dz*a.fz,across=abs(dx*a.fz-dz*a.fx);
-     if(forward<0||forward>70)return;
-     if(across<(player?2.8:2.4)){
-      const brakingDistance=max(0,forward-(player?7:6.35));
-      const lead=player?0:max(0,b.v*(b.fx*a.fx+b.fz*a.fz));
-      target=min(target,Math.sqrt(lead*lead+10.5*(1-.22*wet)*brakingDistance),lead*.55+brakingDistance/(1.03+wet*.33));
+     if(forward<0||forward>110||across>30)return;
+     // A car sideways across a lane occupies more of its width. Project
+     // moving leaders onto this lane so cruising players don't look parked.
+     const bx=player?-sin(b.yaw||0):b.fx,bz=player?-cos(b.yaw||0):b.fz;
+     const along=bx*a.fx+bz*a.fz,side=bx*a.fz-bz*a.fx;
+     if(across<(player?2.55:2.35)+1.05*abs(side)){
+      const free=max(0,forward-(player?7:6.35));
+      const lead=max(0,(b.v||0)*along+(b.side||0)*side);
+      // Plan a comfortable stop at 3.5 m/s². Reserve full braking for
+      // late cut-ins or sudden stops inside the safe stopping distance.
+      target=min(target,Math.sqrt(lead*lead+7*grip*free),lead*.27+free/headway);
+      if(a.v>0&&a.v*a.v>lead*lead+15*grip*free)urgent=true;
      }else if(!player && across<30 && abs(b.fx*a.fx+b.fz*a.fz)<.5 && a.id>b.id){
       const approach=-dx*b.fx-dz*b.fz;
       if(approach>0&&abs(approach/max(2,b.v)-forward/max(2,a.v))<1.3)
@@ -146,9 +158,14 @@
     }
     avoid(p,true);avoid(parked,true);
     for(const b of cars)avoid(b,false);
-    if(a.stun>0){a.stun-=dt;target=0}
-    a.braking=target<a.v-.45||target<.5;
-    a.v+=clamp(target-a.v,-10.5*(1-.22*wet)*dt,3.6*dt);
+    if(a.stun>0){a.stun-=dt;target=0;urgent=true}
+    const delta=target-a.v;
+    const requested=clamp(delta*3.6,-6*grip,3.6);
+    if(urgent||a.v<0)a.accel=clamp(delta/max(dt,1e-6),-14.49*grip,3.6);
+    else a.accel+=clamp(requested-a.accel,-9*dt,8*dt);
+    a.braking=a.accel<-.55||target<.5;
+    a.v+=clamp(a.accel*dt,min(0,delta),max(0,delta));
+    if(a.v>=0&&a.v<.05&&target<.05)a.v=0;
     a.d+=dt*a.v;
     if(a.d>=a.end+a.turnRadius){
      a.d-=a.end;

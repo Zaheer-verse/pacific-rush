@@ -58,6 +58,33 @@ for(const place of region.places){
  assert(approaching,'No westbound traffic encountered on Route 1');
 }
 
+// A three-car column follows a moving driver, then approaches a stopped
+// oncoming car on a straight, level highway. No lane changes or spawning.
+for(const wet of [0,1]){
+ const flow=makeRoadTraffic({inMetro:()=>false,segments:()=>[]});
+ const p=Drive.spawn(1256,2,-Math.PI/2);
+ const road={points:[[1000,0,0],[1700,0,0]],half:8,len:700,kind:'highway'};
+ flow.update(dt,p);
+ const column=flow.cars.slice(0,3),speed=23*(1-.18*wet);
+ column.forEach((a,i)=>Object.assign(a,{
+  x:1220-36*i,z:2,d:220-36*i,dir:1,fx:1,fz:0,yaw:-Math.PI/2,accel:0,
+  v:speed,speed:1,next:{cosAngle:1},road,end:700,turnRadius:8,hidden:false
+ }));
+ p.v=speed;
+ flow.update(dt,p,null,wet);
+ assert(column.every(a=>a.v===speed&&!a.braking),'Moving leader caused unnecessary braking');
+ p.v=0;p.yaw=Math.PI/2;p.x=1320;
+ let lit=false;
+ for(let step=0;step<20/dt;step++){
+  const old=column[0].v;
+  flow.update(dt,p,null,wet);
+  if(old-column[0].v>dt){lit=true;assert(column[0].braking,'Brake lamps missed deceleration')}
+  assert(old-column[0].v<6.1*dt,'Panic braking despite a clear sight line');
+  column.forEach((a,i)=>assert((i?column[i-1]:p).x-a.x>5.8,'Queue overlap'));
+ }
+ assert(lit&&column.every(a=>a.v===0),'Traffic failed to settle behind stopped player');
+}
+
 // A car overhead must not collide with one at grade. Test with both
 // elevation orders, with a moving player body and an occupied crossing.
 for(const high of [true,false]){

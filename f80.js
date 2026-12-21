@@ -405,9 +405,9 @@
       cube(visor,s*.398,.856,2.176,.084,.047,.161);
     }
     foil.finish();
-    function update(dt,speed,steer,brake) {
+    function update(dt,speed,steer,brake,reset) {
       steering.rotation.z=steer*3.5;
-      const response=1-Math.exp(-dt*5.5);
+      const response=reset?1:1-Math.exp(-dt*5.5);
       const deploy=smooth((speed-17)/22),airbrake=brake?smooth((speed-11)/16):0;
       const height=.891+.132*deploy+.026*airbrake;
       const angle=-.079*deploy*(1-smooth((speed-56)/29))-.24*airbrake;

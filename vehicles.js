@@ -66,24 +66,107 @@
     return new T.MeshBasicMaterial({color,side:T.DoubleSide,toneMapped:false});
   }
   function paintFor(color,ai){
-    const props={color, metalness:.32, roughness:.175, side:T.DoubleSide, envMapIntensity:1.35};
+    const props={color, metalness:.32, roughness:.19, side:T.DoubleSide, envMapIntensity:1.35};
     const mat = ai ? new T.MeshStandardMaterial(props) :
-      new T.MeshPhysicalMaterial({...props,metalness:.27,envMapIntensity:1.19,
-        emissive:color,emissiveIntensity:.084,clearcoat:1,clearcoatRoughness:.078});
+      new T.MeshPhysicalMaterial({...props,metalness:.39,roughness:.235,
+        emissive:color,emissiveIntensity:.047,clearcoat:1,clearcoatRoughness:.069});
     mat.name='Lacquer';
     return mat;
   }
-  let shade;
+
+  // Both the paint and smoked glazing catch light from the same nearby lamps.
+  // Shade only those surfaces, avoiding extra point lights across the whole city.
+  function finishBody(car){
+    const lamps=Array.from({length:4},()=>new T.Vector4(0,0,0,0));
+    function coat(shader){
+      shader.uniforms.coachLamps={value:lamps};
+      shader.fragmentShader='uniform vec4 coachLamps[4];\n'+shader.fragmentShader
+        .replace('#include <lights_physical_fragment>',`
+          vec3 eyeToBody=-normalize(vViewPosition);
+          float incidence=saturate(-dot(normal,eyeToBody));
+          float edge=1.-incidence;
+          #ifdef USE_CLEARCOAT
+            // Metallic base darkens at an angle beneath a clear dielectric film.
+            diffuseColor.rgb*=1.-.35*edge*edge;
+          #else
+            // A longer optical path through tinted glass cuts cabin visibility.
+            diffuseColor.a=mix(.91*opacity,.97,edge*edge);
+          #endif
+          #include <lights_physical_fragment>
+        `)
+        .replace('#include <opaque_fragment>',`
+          vec3 sheetNormal=inverseTransformDirection(normal,viewMatrix);
+          vec3 reflected=inverseTransformDirection(reflect(eyeToBody,normal),viewMatrix);
+          vec3 bodyPoint=cameraPosition-(vec4(vViewPosition,0.)*viewMatrix).xyz;
+          float gloss=.055+.30*edge*edge;
+          #ifdef USE_FOG
+            for(int i=0;i<4;++i){
+              vec4 source=coachLamps[i];
+              if(source.w<=0.)break;
+              vec3 delta=source.xyz-bodyPoint;
+              float d2=max(dot(delta,delta),.01);
+              vec3 towards=delta*inversesqrt(d2);
+              float alignment=saturate(dot(towards,reflected));
+              float highlight=pow(alignment,120.)+.08*pow(alignment,16.);
+              float lighting=source.w*saturate(dot(towards,sheetNormal))/(8.+d2);
+              outgoingLight+=vec3(1.,.71,.46)*lighting*(diffuseColor.rgb*14.+gloss*highlight*510.);
+            }
+          #else
+            // Reflections of the showroom ceiling panels and blue perimeter strip.
+            vec2 ceiling=bodyPoint.xz+reflected.xz*(5.8-bodyPoint.y)/max(reflected.y,.001);
+            vec2 panel=abs(abs(ceiling)-vec2(2.25,0.))-vec2(.55,3.5);
+            float box=1.-smoothstep(-.18,.15,max(panel.x,panel.y));
+            float strip=1.-smoothstep(.06,.42,abs(bodyPoint.y+15.*reflected.y-.72));
+            outgoingLight+=gloss*(box*vec3(2.8,3.,3.3)+strip*vec3(.55,1.4,2.2));
+          #endif
+          #include <opaque_fragment>
+        `);
+    }
+    car.traverse(o=>{
+      const m=o.material;
+      if(m?.name==='Lacquer'||m?.isMeshStandardMaterial&&m.transparent)m.onBeforeCompile=coat;
+    });
+    let n=0;
+    function consider(x,y,z,power){
+      const dx=x-car.position.x,dz=z-car.position.z,d2=dx*dx+dz*dz;
+      if(d2<18**2&&n<lamps.length)lamps[n++].set(x,y,z,power*(1-T.MathUtils.smoothstep(d2,11**2,18**2)));
+    }
+    car.userData.streetLighting=(world,night)=>{
+      while(n)lamps[--n].w=0;
+      if(night<=.01)return;
+      const {x,z}=car.position,metro=world.region?.metro;
+      if(x<665&&Math.abs(z)<665){
+        for(const p of world.lamps)consider(p[0],8.04,p[1],night);
+      }else if(metro&&Math.max(Math.abs(x-metro.x),Math.abs(z-metro.z))<metro.radius+18){
+        // Overhangs sit 7.42 m from the road axis, three per side of a block.
+        const {step,radius}=metro;
+        const cx=Math.round((x-metro.x)/step)*step,cz=Math.round((z-metro.z)/step)*step;
+        for(const s of sides)for(const i of [-2,-1,1,2]){
+          const d=i*step/4;
+          if(Math.abs(cx+s*7.42)<radius&&Math.abs(cz+d)<radius)consider(metro.x+cx+s*7.42,7.5,metro.z+cz+d,night);
+          if(Math.abs(cz+s*7.42)<radius&&Math.abs(cx+d)<radius)consider(metro.x+cx+d,7.5,metro.z+cz+s*7.42,night);
+        }
+      }
+    };
+    return car;
+  }
+
+  // A wide penumbra under the body, with much tighter tyre contact patches.
+  const shadows=new Map();
   function shadow(group,width=1,length=1) {
+    const bike=width<.5;
+    let shade=shadows.get(bike);
     if (!shade) {
-      const n=64, data = new Uint8Array(n*n*4);
+      const n=128, data = new Uint8Array(n*n*4);
       for(let j=0;j<n;j++) for(let i=0;i<n;i++){
-        let x=(i+.5)/n*2-1,z=(j+.5)/n*2-1;
-        let d=Math.pow(x**4+z**4,.25);
-        data[(i+j*n)*4+3]=Math.round(212*Math.min(1,Math.max(0, (1-d)*2.8)));
+        const x=Math.abs((i+.5)/n*2-1),z=Math.abs((j+.5)/n*2-1);
+        const d=Math.pow(x**4+z**4,.25);
+        const underside=.79*(1-T.MathUtils.smoothstep(d,.32,1));
+        const tyre=((x-(bike?0:.53))/(bike?.23:.12))**2+((z-(bike?.5:.45))/(bike?.14:.087))**2;
+        data[(i+j*n)*4+3]=Math.round(255*mix(underside,.98,Math.exp(-tyre)));
       }
       const tex=new T.DataTexture(data,n,n);
-      tex.magFilter=T.LinearFilter;
+      tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter;tex.generateMipmaps=true;
       tex.needsUpdate=true;
       shade=new T.Mesh(new T.PlaneGeometry(3.3,6.25),new T.MeshBasicMaterial({
         map:tex,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1
@@ -91,6 +174,7 @@
       shade.rotation.x=-PI*.5;
       shade.position.y=.019;
       shade.renderOrder=1;
+      shadows.set(bike,shade);
     }
     const contact=shade.clone();
     contact.scale.set(width,length,1);
@@ -120,7 +204,7 @@
   // Additive lens scatter for the brake lamps. Keep the red cast on the road
   // separate so it remains flat when the body leans on the suspension.
   let glowTexture;
-  function brakeGlow(body,car,height,cycle=false,tail=2.277){
+  function brakeGlow(body,car,height,cycle=false,tail=cycle?.852:2.277){
     if(!glowTexture){
       const n=64, data=new Uint8Array(n*n*4);
       for(let j=0;j<n;j++)for(let i=0;i<n;i++){
@@ -139,7 +223,7 @@
     pool.opacity=0;
     for(const s of cycle?[0]:sides) {
       const lens=new T.Mesh(new T.PlaneGeometry(cycle?.44:.91,cycle?.18:.344),halo);
-      lens.position.set(.558*s,height,cycle?.842:tail);
+      lens.position.set(.558*s,height,tail);
       lens.rotation.y=s*.224;
       body.add(lens);
       const cast=new T.Mesh(new T.PlaneGeometry(cycle?.85:1.6,cycle?1.45:2.2),pool);
@@ -225,9 +309,11 @@
       if(lastSteer===steer&&(!speed||!dt))return;
       angle=(angle-dt*speed/radius)%(2*PI);
       let i=0;
+      const tangent=Math.tan(steer),base=2*axle*car.scale.z;
       for(const s of sides)for(const front of [true,false]){
         world.position.set(s*car.scale.x*(front?.868:.903),0,(front?-1:1)*axle*car.scale.z);
-        world.rotation.set(angle,front?steer:0,0,'YXZ');
+        const lock=front&&steer?Math.atan(tangent/(1+world.position.x*tangent/base)):0;
+        world.rotation.set(angle,lock,0,'YXZ');
         if(s<0)world.rotateY(PI);
         world.updateMatrix();
         wheels.setMatrixAt(i++,world.matrix);
@@ -236,6 +322,34 @@
       lastSteer=steer;
     };
     car.userData.update(0,0,0,false,false);
+  }
+
+  // Ride frequency (Hz), damping ratio, pitch and roll (radians per g),
+  // and roll centre height (m). Lower, stiffer cars take a shorter set.
+  const ride={
+    suv:      [1.46,.67,.031,.050,.48],
+    sedan:    [1.63,.71,.027,.041,.37],
+    muscle:   [1.76,.65,.025,.038,.34],
+    gt:       [1.90,.74,.022,.032,.31],
+    sport:    [2.10,.73,.019,.028,.29],
+    chiron:   [2.38,.77,.015,.022,.27],
+    chiron300:[2.52,.78,.014,.020,.26],
+    f80:      [2.80,.79,.012,.017,.24]
+  };
+  // Exact damped spring step for a constant load over the frame. Its return
+  // speed and rebound stay the same even if rendering slows in a busy city.
+  function suspensionSpring(hz,damping){
+    const w=2*PI*hz,decay=w*damping,resonance=w*Math.sqrt(1-damping*damping);
+    let angle=0,velocity=0;
+    return (dt,target,reset)=>{
+      if(reset)angle=velocity=0;
+      if(!dt)return angle;
+      const fade=Math.exp(-decay*dt),c=Math.cos(resonance*dt),s=Math.sin(resonance*dt)/resonance;
+      const d=angle-target;
+      angle=target+fade*(d*c+(velocity+decay*d)*s);
+      velocity=fade*(velocity*c-(velocity*decay+w*w*d)*s);
+      return angle;
+    };
   }
 
   function build(color,type,ai) {
@@ -884,26 +998,43 @@
       }
       knuckle.position.set(s*axleX,rollingRadius,z);
       car.add(knuckle);
-      wheels.push({knuckle,wheel,front:z<0,rollingRadius});
+      wheels.push({knuckle,wheel,front:z<0,rollingRadius,x:s*axleX*car.scale.x});
     }
     finish();
     if(column)body.add(column);
     if(occupant&&!occupant.parent)body.add(occupant);
     shadow(car);
     if(!ai)installDamage(car,body);
+    const [hz,damping,dive,lean,centre]=ride[type]||ride.sport;
+    const pitch=suspensionSpring(hz*1.12,damping),roll=suspensionSpring(hz,damping);
+    const base=(centers[1]-centers[0])*car.scale.z;
     car.userData.update=function(dt,speed,steer,brake,lights,lateralG=0,longitudinalG=0,ridden=true){
-      const f=1-Math.exp(-dt*10);
+      // A zero-time frame holds the chase result. Only a fresh grid or a
+      // garage preview should discard spring momentum and stow the wings.
+      const reset=!dt&&(!ridden||(!speed&&!lateralG&&!longitudinalG));
       if(occupant){
         occupant.visible=!!ridden;
-        occupant.rotation.z+=(-.015*lateralG-occupant.rotation.z)*f;
+        occupant.rotation.z+=(-.015*lateralG-occupant.rotation.z)*(reset?1:1-Math.exp(-dt*10));
       }
       if(steering)steering.rotation.z=steer*3.5;
-      if(animateAero)animateAero(dt,speed,steer,brake,lights);
-      body.rotation.z+=(-.032*Math.max(-1.4,Math.min(1.4,lateralG))-body.rotation.z)*f;
-      body.rotation.x+=(.034*Math.max(-1.4,Math.min(1.4,longitudinalG))-body.rotation.x)*f;
-      for (const {knuckle,wheel,front,rollingRadius} of wheels){
-        wheel.rotation.x=(wheel.rotation.x-speed*dt/rollingRadius)%(2*PI);
-        if(front)knuckle.rotation.y=steer;
+      if(animateAero)animateAero(dt,speed,steer,brake,reset);
+      const nose=pitch(dt,dive*Math.max(-1.7,Math.min(1.3,longitudinalG)),reset);
+      const bank=roll(dt,-lean*Math.max(-1.5,Math.min(1.5,lateralG)),reset);
+      // Progressive bump stops limit travel at the most compressed corner.
+      // Pivot above the road while wheel centres stay fixed to the axles.
+      const travel=Math.abs(nose)*Math.max(-centers[0],centers[1])+Math.abs(bank)*.91;
+      const stop=travel>.031?(.031+.011*Math.tanh((travel-.031)/.011))/travel:1;
+      body.rotation.set(nose*stop,0,bank*stop);
+      body.position.set(0,-centre,0).applyQuaternion(body.quaternion);
+      body.position.y+=centre;
+      // Ackermann steering puts both front tyres on concentric paths about
+      // the rear axle. The outer wheels also cover more ground per revolution.
+      const tangent=Math.tan(steer);
+      for (const {knuckle,wheel,front,rollingRadius,x} of wheels){
+        const ratio=1+x*tangent/base;
+        const path=front?Math.hypot(ratio,tangent):ratio;
+        wheel.rotation.x=(wheel.rotation.x-speed*dt*path/rollingRadius)%(2*PI);
+        if(front)knuckle.rotation.y=Math.atan(tangent/ratio*car.scale.z/car.scale.x);
       }
       red.color.setHex(brake?0xff6257:lights?0xff1c20:0xdd1025);
       if(glow)glow(brake,lights);
@@ -1188,12 +1319,35 @@
     return car;
   }
 
+  // Both bike rigs mount the front axle on a steerable fork and the rear
+  // directly on the frame. Pitch before lean and take up the displacement
+  // in the fork and rear spring so the wheels stay planted during braking.
+  function bikeSuspension(car){
+    const fork=car.getObjectByName('Fork'),frame=fork.parent;
+    const front=car.getObjectByName('Front wheel'),rear=car.getObjectByName('Rear wheel');
+    const frontY=front.position.y,rearY=rear.position.y,animate=car.userData.update;
+    frame.rotation.order='ZXY';
+    car.userData.update=(dt,speed,steer,brake,lights,lateralG=0,longitudinalG=0,ridden=true)=>{
+      animate(dt,speed,steer,brake,lights,lateralG,longitudinalG,ridden);
+      if(!dt&&!ridden){frame.rotation.z=0;frame.position.y=0}
+      const target=.016*Math.max(-2,Math.min(1.2,longitudinalG));
+      const angle=ridden?mix(frame.rotation.x,target,1-Math.exp(-dt*13)):0;
+      const s=Math.sin(angle),c=Math.cos(angle);
+      frame.rotation.x=angle;
+      frame.position.z=-s*(frontY+rearY)*.5;
+      front.position.y=(frontY+s*(fork.position.z+Math.cos(steer)*front.position.z))/c;
+      rear.position.y=(rearY+s*rear.position.z)/c;
+    };
+    return car;
+  }
+
   window.createCar=function createCar(color=0xff5314,type='sport',ai=false){
     if(!ai&&['h2r','m1000rr','s1000rr'].includes(type)){
-      return window.buildSuperbike(type,color,{T,PI,sides,mix,panels,standard,lit,paintFor,shadow,registration,brakeGlow,limb});
+      const glow=(body,car,height)=>brakeGlow(body,car,height,true,type==='h2r'?.899:.929);
+      return finishBody(bikeSuspension(window.buildSuperbike(type,color,{T,PI,sides,mix,panels,standard,lit,paintFor,shadow,registration,brakeGlow:glow,limb})));
     }
-    if(!ai&&(type==='bike'||type==='scrambler'))return motorcycle(color,type==='scrambler');
-    if(!ai)return build(color,type,false);
+    if(!ai&&(type==='bike'||type==='scrambler'))return finishBody(bikeSuspension(motorcycle(color,type==='scrambler')));
+    if(!ai)return finishBody(build(color,type,false));
     if(!traffic.has(type))traffic.set(type,build(0xffffff,type,true));
     const car=traffic.get(type).clone();
     car.traverse(o=>{

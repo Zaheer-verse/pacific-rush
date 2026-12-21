@@ -1,0 +1,257 @@
+/* Hydrated Sea. Keep the view ahead clear, with the match clock on the seam. */
+#chaseNow,#playSea{background:#0c2738de;color:#8de6ff;font-weight:700}
+body[data-sea="true"] :is(#bloom,#shade){display:none}
+#sea{
+ --x:clamp(13px,2.3vw,44px);--y:clamp(14px,3.2vh,40px);
+ --clockH:clamp(77px,9.8vh,95px);--tool:36px;
+ --blue:#5ad5ff;--amber:#ffb453;--glass:#071524ed;
+ position:fixed;inset:0;overflow:hidden;color:#f8fcff;
+ font-variant-numeric:tabular-nums;isolation:isolate
+}
+.seaHalf{
+ position:absolute;left:0;top:0;width:50%;height:100%;pointer-events:none;
+ background:linear-gradient(180deg,#04112168,transparent 21%,transparent 73%,#020d1c8c);
+ --bottom:clamp(24px,5vh,57px);--team:var(--blue);--other:var(--amber)
+}
+#seaP1{left:50%;box-shadow:inset 2px 0 #041321;--team:var(--amber);--other:var(--blue)}
+#sea.vertical .seaHalf{width:100%;height:50%}
+#sea.vertical #seaP1{left:0;top:50%;box-shadow:inset 0 2px #041321}
+.seaRole,.seaSpeed,.seaMini,.seaKeys,.seaTarget,#seaClock,#seaBanner,#seaPause,#seaFull,#seaLayout{position:absolute}
+.seaRole,#seaClock,.seaTarget,.seaMini em,#seaBanner{
+ background:var(--glass);border:1px solid #c7e2ff35;box-shadow:0 3px 10px #01081630
+}
+.seaRole{
+ top:var(--y);left:var(--x);display:grid;grid-template-columns:auto auto;
+ grid-template-areas:"id role" "id score";padding:6px 14px 6px 6px;
+ gap:2px 12px;align-items:center;border-radius:11px
+}
+#sea:not(.vertical) #seaP1 .seaRole{
+ left:auto;right:var(--x);grid-template-areas:"role id" "score id";
+ padding:6px 6px 6px 14px;text-align:right
+}
+.seaRole span{
+ grid-area:id;display:grid;place-items:center;background:var(--team);color:#041524;
+ width:clamp(38px,3.6vw,56px);height:100%;min-height:40px;border-radius:6px;
+ font:italic 900 clamp(15px,1.4vw,24px)/1 var(--big)
+}
+.seaRole b{grid-area:role;color:var(--team);font:italic 900 clamp(15px,1.45vw,23px)/1 var(--big);letter-spacing:.02em}
+.seaRole small{grid-area:score;display:flex;align-items:center;gap:7px;color:#e4edf7;font-size:10px;letter-spacing:.07em;white-space:nowrap}
+.seaRole small::before,#seaClock::after{
+ content:"";display:block;transform:skewX(-15deg);
+ background:linear-gradient(90deg,var(--team) var(--filled),#556473 var(--filled));
+ mask:repeating-linear-gradient(90deg,#000 0 78%,transparent 78% 100%) 0 0/var(--unit) 100%
+}
+.seaRole small::before{--filled:calc(var(--caught,0) * 100% / 3);--unit:33.3333%;width:36px;height:7px}
+#sea:not(.vertical) #seaP1 .seaRole small{flex-direction:row-reverse}
+
+/* Radar and speed sit in the outer and inner corners of each camera. */
+.seaMini{left:var(--x);bottom:var(--bottom);width:clamp(86px,min(11.3vw,19vh),178px)}
+.seaMini canvas{
+ display:block;width:100%;border-radius:50%;background:#081726e0;
+ box-shadow:0 0 0 2px #051123,0 0 0 3px #cfe7fd8c,0 4px 12px #02132577
+}
+.seaMini em{
+ position:absolute;left:50%;bottom:-10px;transform:translateX(-50%);
+ font:bold clamp(11px,1vw,14px)/1 var(--face);border-radius:5px;
+ white-space:nowrap;padding:5px 10px;border-bottom:2px solid var(--team)
+}
+.seaSpeed{
+ right:var(--x);bottom:var(--bottom);text-align:right;font-weight:700;font-size:12px;
+ letter-spacing:.13em;text-shadow:0 2px 5px #031124;color:#eff6fc
+}
+.seaSpeed strong{display:block;color:white;font:italic 900 clamp(32px,4.6vw,82px)/1 var(--big);letter-spacing:-.055em;margin-bottom:4px}
+.seaSpeed::after{content:"";display:inline-block;width:20px;height:7px;margin-left:6px;background:var(--team);transform:skewX(-19deg);vertical-align:1px;mask:linear-gradient(90deg,#000 56%,transparent 56% 68%,#000 68%)}
+#sea:not(.vertical) #seaP1 .seaMini{left:auto;right:var(--x)}
+#sea:not(.vertical) #seaP1 .seaSpeed{right:auto;left:var(--x);text-align:left}
+.seaTarget,.seaKeys{left:50%;transform:translateX(-50%);white-space:nowrap}
+.seaTarget{
+ bottom:calc(var(--bottom) + 26px);display:flex;gap:9px;align-items:center;
+ padding:8px 13px;border-radius:20px;font:bold clamp(12px,1.06vw,16px)/1 var(--face);letter-spacing:.04em;color:var(--other)
+}
+.seaTarget i{
+ width:15px;height:15px;background:currentColor;flex:none;
+ clip-path:polygon(50% 0,99% 100%,50% 77%,1% 100%);
+ transform:rotate(var(--bearing,0rad))
+}
+.seaKeys{bottom:var(--bottom);font:bold 11px/1.1 var(--face);letter-spacing:.13em;text-shadow:0 1px 4px #000}
+
+/* The thin upper track is remaining time. The six lower segments mark chases. */
+#seaClock{
+ --team:var(--gold);--filled:calc(var(--leg,1) * 100% / 6);--unit:16.6667%;
+ top:var(--y);left:50%;transform:translateX(-50%);height:var(--clockH);
+ display:grid;align-content:center;justify-items:center;gap:4px;min-width:168px;padding:7px 14px;
+ border-radius:11px;text-align:center;overflow:hidden
+}
+#seaClock::before{
+ content:"";position:absolute;inset:0 0 auto;height:3px;
+ background:linear-gradient(90deg,var(--team) var(--time,100%),#344655 var(--time,100%))
+}
+#seaClock::after{height:4px;width:110px}
+#seaRound{color:#e1ebf6;font-size:11px;letter-spacing:.095em;white-space:nowrap}
+#seaTime{display:block;font:italic 900 clamp(28px,4vh,42px)/1.05 var(--big);letter-spacing:-.04em}
+#seaClock.urgent{--team:#ff7867;color:var(--team);border-color:#ff735e80}
+#seaPause,#seaFull,#seaLayout,#seaDialogFull{
+ width:var(--tool);height:var(--tool);background:#071524e0;border:1px solid #daecff40;border-radius:9px;
+ display:grid;place-items:center;font-weight:700;line-height:1
+}
+#sea :is(#seaPause,#seaFull,#seaLayout){top:calc(var(--y) + var(--clockH) + 7px)}
+#seaFull{right:calc(50% + var(--tool) * .5 + 6px)}
+#seaPause{left:calc(50% - var(--tool) * .5)}
+#seaLayout{left:calc(50% + var(--tool) * .5 + 6px)}
+#sea :is(#seaFull,#seaLayout,#seaPause,#seaDialogFull) svg{width:18px;height:18px}
+#sea :is(#seaPause,#seaFull,#seaLayout,#seaDialogFull,#seaDialogLayout):hover{background:#244158}
+#seaBanner{
+ left:50%;top:36%;transform:translate(-50%,-50%);text-align:center;max-width:94vw;
+ padding:12px 24px 14px;border-radius:12px;border-bottom:3px solid var(--gold);text-wrap:balance
+}
+#seaBanner strong{display:block;font:italic 900 clamp(22px,3.25vw,57px)/1.1 var(--big);letter-spacing:-.045em}
+.seaBannerDetail{display:block;color:#dae6f0;font-size:clamp(13px,1.25vw,19px);font-weight:600;margin-top:5px}
+.seaBannerDetail:empty{display:none}
+#sea[data-phase="count"] #seaBanner strong{color:var(--gold);font-size:clamp(44px,8vh,84px)}
+#sea:has(#seaDialog:not([hidden])) :is(.seaHalf,#seaClock,#seaBanner,#seaPause,#seaFull,#seaLayout){visibility:hidden}
+
+/* Two-driver briefing and the final scorecard. */
+#seaDialog{
+ position:absolute;inset:0;background:#030d19a6;display:flex;align-items:flex-start;
+ overflow:auto;touch-action:pan-y;overscroll-behavior:contain;padding:16px
+}
+#seaDialog>div{
+ position:relative;width:min(596px,100%);margin:auto;color:#fff;
+ background:linear-gradient(125deg,#112b42fa,#071525fa 72%);padding:clamp(20px,3vw,38px);
+ border:1px solid #bceaff42;border-radius:16px;box-shadow:0 16px 44px #03132466
+}
+#seaDialog>div::before{
+ content:"";position:absolute;inset:0 20px auto;height:3px;
+ background:linear-gradient(106deg,var(--blue) 49.6%,transparent 49.8% 50.2%,var(--amber) 50.4%)
+}
+#seaDialogFull{float:right;margin:-4px -4px 0 7px}
+#seaDialog>div>small{color:#afcfdf;font-size:11px}
+#seaTitle{
+ font:italic 900 clamp(35px,4.5vw,59px)/1.06 var(--big);
+ letter-spacing:-.055em;margin:9px 0 11px;text-wrap:balance
+}
+#seaNote{color:#dce9f4;font-size:16px;line-height:1.45;margin:0}
+#seaGuide,.seaActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#seaGuide{margin-top:18px}
+#seaGuide>div{
+ --team:var(--blue);border-top:2px solid var(--team);border-radius:7px;
+ padding:14px 17px;background:#d5edff0e;color:#bcd1e1;font-size:14px;line-height:2.1
+}
+#seaGuide>div+div{--team:var(--amber)}
+#seaGuide b{color:var(--team);letter-spacing:.13em;font-size:12px;display:block;line-height:1}
+#seaGuide span:not(.padName){display:block;color:white;font:bold 22px/1 var(--face);margin:9px 0;white-space:nowrap}
+#seaGuide kbd{color:#f5f9fc;border-color:#95b9cc6b;background:#02121b75}
+#seaGuide .padName{display:block;margin-top:6px;overflow-wrap:anywhere;font:600 12px/1.4 var(--face);letter-spacing:0;color:var(--team)}
+#seaDialogLayout{
+ width:100%;margin:12px 0;padding:11px 4px;color:#c2d8e6;
+ font-size:14px;font-weight:bold;border-radius:7px;border:1px solid #ace1ff35
+}
+.seaActions button{border-radius:7px;padding:14px 8px;font-size:16px;font-weight:700;background:#ffffff21}
+#seaGo{background:var(--gold);color:#101820}
+#seaGo:hover{background:#ffdf78}
+#seaExit:hover{background:#ffffff35}
+#seaResults{border-collapse:collapse;width:100%;text-align:center;margin:14px 0 0;font-weight:600;font-size:15px}
+#seaResults :is(th,td){height:42px;padding:5px 6px;border-bottom:1px solid #adc8e229}
+#seaResults th{font-size:12px;color:#c0d5e5}
+#seaResults tr>:first-child{text-align:left;padding-left:12px}
+#seaResults tr>:last-child{text-align:right;padding-right:12px}
+#seaResults tr:nth-last-child(2){background:#4ab9ff12}
+#seaResults tr:last-child:has(td){background:#ffc7760e}
+#seaResults tr:nth-last-child(2)>:is(:first-child,:last-child){color:var(--blue)}
+#seaResults tr:last-child:has(td)>:is(:first-child,:last-child){color:var(--amber)}
+
+/* Stacked view. The shared clock sits between the cameras. */
+#sea.vertical{--y:clamp(10px,2vh,20px)}
+#sea.vertical .seaHalf{--bottom:clamp(23px,4.5vh,42px)}
+#sea.vertical #seaClock{top:50%;transform:translate(-50%,-50%);min-width:140px;height:62px;gap:2px}
+#sea.vertical #seaTime{font-size:23px}
+#sea.vertical #seaRound{font-size:10px}
+#sea.vertical :is(#seaFull,#seaLayout,#seaPause){top:var(--y);left:auto}
+#sea.vertical #seaLayout{right:var(--x)}
+#sea.vertical #seaPause{right:calc(var(--x) + var(--tool) + 6px)}
+#sea.vertical #seaFull{right:calc(var(--x) + 2 * var(--tool) + 12px)}
+#sea.vertical .seaMini{width:clamp(66px,min(21vw,13vh),132px)}
+#sea.vertical .seaSpeed strong{font-size:clamp(30px,min(9.5vw,6vh),62px)}
+#sea.vertical #seaBanner{top:50%}
+#sea.vertical:has(#seaBanner:not([hidden])) #seaClock{visibility:hidden}
+@media(max-width:960px),(max-height:580px){
+ #sea{--tool:32px;--clockH:65px;--y:13px}
+ .seaKeys{display:none}
+ .seaTarget{bottom:var(--bottom);font-size:11px;gap:6px;padding:7px 10px}
+ #sea.vertical .seaTarget{bottom:calc(var(--bottom) + 8px)}
+ .seaMini em{font-size:10px;padding:4px 6px}
+ #seaClock{min-width:132px;gap:2px;padding:6px 8px}
+ #seaTime{font-size:25px}
+ #seaRound{font-size:10px}
+ #sea :is(.seaHalf,#seaP1) .seaRole{padding:5px 8px;gap:1px 8px}
+ .seaRole span{width:33px;min-height:34px;font-size:14px}
+ .seaRole b{font-size:14px}
+ .seaRole small{font-size:9px;letter-spacing:.03em;gap:5px}
+ .seaRole small::before{width:29px;height:6px}
+ #chaseNow{font-size:13px}
+}
+@media(max-width:790px){
+ #chaseNow{display:none}
+ #sea:not(.vertical) .seaTarget{bottom:calc(var(--bottom) + 12px)}
+ #sea:not(.vertical) .seaMini{width:clamp(57px,10vw,78px)}
+ #sea:not(.vertical) .seaSpeed strong{font-size:clamp(23px,4vw,32px)}
+ .seaSpeed{font-size:10px}
+ .seaSpeed::after{width:14px;height:5px}
+}
+@media(max-width:650px){
+ #sea.vertical #seaP1 .seaRole{top:35px}
+ #sea:not(.vertical) .seaTarget{font-size:10px;gap:5px;padding:6px 8px}
+ #sea:not(.vertical) .seaMini em{font-size:9px}
+ #seaDialog{padding:10px}
+ #seaDialog>div{padding:20px 15px}
+ #seaDialog>div>small{font-size:10px;letter-spacing:.09em}
+ #seaGuide,.seaActions{gap:8px}
+ #seaGuide>div{padding:12px 9px;font-size:12px}
+ #seaGuide span:not(.padName){font-size:18px}
+ #seaGuide kbd{font-size:11px;min-width:20px;height:20px;padding:3px 4px}
+ #seaNote,#seaDialogLayout{font-size:14px}
+ #seaResults{font-size:13px}
+ #seaResults :is(th,td){padding:4px 2px}
+ #seaResults tr>:first-child{padding-left:6px}
+ #seaResults tr>:last-child{padding-right:6px}
+}
+@media(max-width:500px){
+ #sea:not(.vertical) .seaTarget{top:calc(var(--y) + 53px);bottom:auto}
+ #sea:not(.vertical) #seaP0 .seaTarget{left:var(--x);transform:none}
+ #sea:not(.vertical) #seaP1 .seaTarget{left:auto;right:var(--x);transform:none}
+ #sea:not(.vertical) .seaTarget i{width:12px;height:12px}
+ #sea:not(.vertical) :is(#seaP0,#seaP1) .seaRole{padding:4px;gap:0 5px}
+ #sea:not(.vertical) .seaRole small{font-size:0;gap:0}
+ #sea:not(.vertical) .seaRole b{font-size:11px}
+ #sea:not(.vertical) .seaRole span{width:24px;font-size:11px}
+ #sea:not(.vertical) #seaClock{min-width:94px;padding:4px}
+ #sea:not(.vertical) #seaRound{font-size:8px}
+ #sea:not(.vertical) #seaClock::after{width:84px}
+ #sea:not(.vertical) #seaBanner{width:max-content}
+ #sea.vertical .seaTarget{bottom:calc(var(--bottom) + 13px)}
+ #sea.vertical .seaMini em{font-size:9px}
+}
+@media(max-width:375px){
+ #sea:not(.vertical) .seaTarget{font-size:9px;padding:5px}
+ #sea.vertical :is(.seaHalf,#seaP1) .seaRole{gap:1px 5px;padding:4px}
+ #sea.vertical .seaRole small{gap:4px}
+ #sea.vertical .seaRole small::before{width:21px}
+}
+@media(max-height:530px){
+ #seaDialog{padding:8px 12px}
+ #seaDialog>div{padding:14px 21px}
+ #seaTitle{font-size:30px;margin:5px 0}
+ #seaNote{font-size:13px}
+ #seaGuide{margin-top:8px}
+ #seaGuide>div{padding:8px 12px;line-height:1.85;font-size:12px}
+ #seaGuide span:not(.padName){margin:4px 0;font-size:17px}
+ #seaGuide kbd{height:18px;font-size:11px}
+ #seaDialogLayout{padding:6px 0;margin:7px 0}
+ .seaActions button{padding:10px 6px;font-size:14px}
+ #seaResults :is(th,td){height:29px;padding-top:3px;padding-bottom:3px}
+ #sea:not(.vertical) #seaBanner{top:48%;width:max-content;padding:7px 16px}
+ #sea.vertical .seaTarget{bottom:calc(var(--bottom) + 14px)}
+ #sea.vertical .seaMini{width:56px}
+ #sea.vertical #seaClock{height:50px;gap:1px}
+ #sea.vertical #seaTime{font-size:20px}
+}

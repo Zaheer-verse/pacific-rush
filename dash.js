@@ -4,6 +4,13 @@ const {clamp,races,nearStreet,district,street}=Drive;
 const letters={cafe:'C',hotel:'H',showroom:'P',diner:'D',market:'M',gym:'G'};
 const PI=Math.PI,turn=2*PI,gold='#ffcc25';
 const $=id=>document.getElementById(id);
+function label(el,value){
+ const text=String(value);
+ if(el.textContent!==text)el.textContent=text;
+}
+function hide(el,value){
+ if(el.hidden!==!!value)el.hidden=!!value;
+}
 const line=(c,color,w,points)=>{
  c.lineWidth=w;c.strokeStyle=color;
  c.beginPath();c.moveTo(...points[0]);for(let j=1;j<points.length;j++)c.lineTo(...points[j]);
@@ -51,7 +58,75 @@ function route(p,target){
  }
  path.push(target);return path;
 }
-function map(w,s,atlas,whole){
+function roads(c,region,x,z,radius){
+ const bridges=[];
+ c.lineCap='round';
+ function segment(a,color){
+  c.lineWidth=a.road.half*1.42;c.strokeStyle=color;
+  c.beginPath();c.moveTo(a.ax,a.az);c.lineTo(a.bx,a.bz);c.stroke();
+ }
+ for(const a of region.segments(x,z,radius)){
+  if(a.road.kind!=='metro'&&a.ay-region.height(a.ax,a.az)>1.5)bridges.push(a);
+  else segment(a,a.road.kind==='highway'?'#a1adb5':'#82909d');
+ }
+ for(const a of bridges)segment(a,'#cbd9da');
+}
+// The clipped radar shows at most 199 m in any direction. Keep another
+// 120 m around it so turning and zooming don't rerasterize the landscape.
+function regionalLayer(region){
+ const radius=320,density=1.5;
+ let tile,x=Infinity,z=Infinity;
+ const loaded=new Set();
+ function changed(){
+  if(loaded.size!==region.props.size)return true;
+  for(const objects of region.props.values())if(!loaded.has(objects))return true;
+  return false;
+ }
+ function rebuild(tx,tz){
+  x=Math.round(tx/16)*16;z=Math.round(tz/16)*16;
+  if(!tile){
+   tile=document.createElement('canvas');
+   tile.width=tile.height=2*radius*density;
+  }
+  const c=tile.getContext('2d');
+  c.clearRect(0,0,tile.width,tile.height);
+  c.save();c.scale(density,density);c.translate(radius-x,radius-z);
+  if(!region.inMetro(x,z,-radius)){
+   c.fillStyle='#205775';
+   for(let a=Math.max(720,x-radius);a<x+radius;a+=16){
+    for(let b=z-radius;b<z+radius;b+=16){
+     if(region.height(a,b)<-1.9)c.fillRect(a,b,17,17);
+    }
+   }
+  }
+  if(region.inMetro(x,z,radius+16)){
+   const {x:cx,z:cz,step,radius:extent}=region.metro;
+   const n=extent/step,col=Math.floor((x-cx)/step),row=Math.floor((z-cz)/step);
+   c.fillStyle='#243240';c.fillRect(cx-extent-16,cz-extent-16,2*extent+32,2*extent+32);
+   c.fillStyle='#425263';
+   for(let i=Math.max(-n,col-4);i<=Math.min(n-1,col+4);i++)
+    for(let j=Math.max(-n,row-4);j<=Math.min(n-1,row+4);j++)
+     c.fillRect(cx+i*step+16,cz+j*step+16,step-32,step-32);
+  }
+  // Track tile identities, not just the count. A teleport can replace
+  // one group of roadside buildings with another of the same size.
+  loaded.clear();c.fillStyle='#4b5354';
+  for(const objects of region.props.values()){
+   loaded.add(objects);
+   for(const o of objects){
+    if(o.r||Math.abs(o.x-x)>radius+o.a||Math.abs(o.z-z)>radius+o.b)continue;
+    c.fillRect(o.x-o.a,o.z-o.b,o.a*2,o.b*2);
+   }
+  }
+  roads(c,region,x,z,radius);
+  c.restore();
+ }
+ return (c,tx,tz)=>{
+  if(Math.max(Math.abs(tx-x),Math.abs(tz-z))>104||changed())rebuild(tx,tz);
+  c.drawImage(tile,x-radius,z-radius,2*radius,2*radius);
+ };
+}
+function map(w,s,atlas,whole,regionLayer){
  const c=(whole?$('atlas'):$('mini')).getContext('2d'),p=s.p;
  const center=whole?[500,750]:[220,220],angle=whole?0:p.yaw;
  const r=whole?1.02:1.38-Math.min(.37,Math.abs(p.v)*.009);
@@ -64,29 +139,11 @@ function map(w,s,atlas,whole){
  c.fillStyle='#243834';c.fillRect(tx-490,tz-490,980,980);
  c.fillStyle='#205775';c.fillRect(-1400,-1380,1400,2760);
  c.fillStyle='#1d2732';c.fillRect(0,-850,720,1700);
- c.drawImage(atlas,-140,-850,900,1700);
+ if(whole||tx<960&&Math.abs(tz)<1050)c.drawImage(atlas,-140,-850,900,1700);
  c.globalAlpha=1;
  c.lineCap='round';
- if(tx>380||whole){
-  if(!whole){
-   for(let a=Math.floor((tx-300)/16)*16;a<tx+300;a+=16){
-    for(let b=Math.floor((tz-300)/16)*16;b<tz+300;b+=16){
-     if(a<720)continue;
-     if(w.region.height(a,b)<-1.9){c.fillStyle='#205775';c.fillRect(a,b,17,17)}
-    }
-   }
-   for(const objects of w.region.props.values())for(const o of objects){
-    if(o.r||Math.abs(o.x-tx)>265||Math.abs(o.z-tz)>265)continue;
-    c.fillStyle='#4b5354';c.fillRect(o.x-o.a,o.z-o.b,o.a*2,o.b*2);
-   }
-  }
-  const sections=w.region.segments(tx,tz,whole?850:280);
-  for(const pass of [0,1])for(const a of sections){
-   const deck=a.ay-w.region.height(a.ax,a.az)>1.5;
-   if(pass!==+deck)continue;
-   line(c,deck?'#cbd9da':a.road.kind==='highway'?'#a1adb5':'#82909d',a.road.half*1.42,[[a.ax,a.az],[a.bx,a.bz]]);
-  }
- }
+ if(whole)roads(c,w.region,tx,tz,850);
+ else if(tx>380)regionLayer(c,tx,tz);
  if(whole){
   c.textAlign='center';c.font='bold 24px Bahnschrift, sans-serif';c.letterSpacing='2px';
   c.shadowColor='#131924';c.shadowBlur=5;c.fillStyle='#fffd';
@@ -114,13 +171,14 @@ function map(w,s,atlas,whole){
   }
  }
  if(!s.active)races.forEach(({start:[x,z]},i)=>{
-  if(!whole&&Math.hypot(p.x-x,p.z-z)<26)return;
+  if(!whole){const d2=(p.x-x)**2+(p.z-z)**2;if(d2<26**2||d2>214**2)return}
   c.save();c.translate(x,z);c.rotate(-angle);
   dot(c,0,0,whole?24:12,gold);
   c.fillStyle='#141d27';c.textAlign='center';c.textBaseline='middle';c.font='900 '+(whole?27:15)+'px Bahnschrift, sans-serif';
   c.fillText(i+1,0,2);c.restore();
  });
  if(!s.active)for(const door of w.entries||[]){
+  if(!whole&&(p.x-door.x)**2+(p.z-door.z)**2>214**2)continue;
   c.save();c.translate(door.x,door.z);c.rotate(-angle);
   const size=whole?17:9;
   dot(c,0,0,size+2,'#06232c');dot(c,0,0,size,'#84eddb');
@@ -146,7 +204,9 @@ function map(w,s,atlas,whole){
   c.restore();
  }
 }
-function dial(c,rpm,redline=8000){
+function dialFace(redline){
+ const face=document.createElement('canvas');face.width=552;face.height=464;
+ const c=face.getContext('2d');
  const scale=redline>10000?16:redline>8000?10:8;
  const ticks=scale*(scale===16?2.5:5),major=5;
  const red=(redline-720)/(scale*1000);
@@ -160,7 +220,6 @@ function dial(c,rpm,redline=8000){
  };
  arc(227,0,1,11,'#ffffff4a');
  arc(227,red,1,11,'#ff5b34');
- arc(227,0,Math.min(1,rpm/(scale*1000)),11,gold);
  c.textAlign='center';c.textBaseline='middle';c.font='bold 23px Bahnschrift, sans-serif';
  for(let i=0;i<=ticks;i++){
   const a=start+range*i/ticks,cs=Math.cos(a),sn=Math.sin(a);
@@ -171,14 +230,19 @@ function dial(c,rpm,redline=8000){
  }
  c.fillStyle='#fff9';c.font='600 16px Bahnschrift, sans-serif';c.fillText('RPM × 1000',0,-121);
  c.restore();
+ return (output,rpm)=>{
+  output.clearRect(0,0,552,464);output.drawImage(face,0,0);
+  output.lineWidth=11;output.strokeStyle=gold;output.beginPath();
+  output.arc(276,283,227,start,start+range*clamp(rpm/(scale*1000),0,1));output.stroke();
+ };
 }
 function clock(t){
  const n=Math.floor(t*100);
  return String(Math.floor(n/6000)).padStart(2,'0')+':'+String(Math.floor(n/100)%60).padStart(2,'0')+'.'+String(n%100).padStart(2,'0');
 }
 function createDash(w){
- const atlas=base(w);
- let time=-1,lastSpeed=-1,lastRpm=-1;
+ const atlas=base(w),regionLayer=regionalLayer(w.region);
+ let time=-1,lastSpeed=-1,lastRpm=-1,lastLimit=0,dial;
  function draw(s,force=false){
   const {p,mode,rpm,gear,goal,proj}=s;
   if(!force&&time>=0&&s.time-time<1/30)return;
@@ -189,41 +253,43 @@ function createDash(w){
    $('speed').innerHTML='<span>'+'0'.repeat(Math.max(0,3-n.length))+'</span>'+n;
    lastSpeed=speed;
   }
-  $('gear').textContent=gear<0?'R':gear||'N';
-  if(Math.abs(lastRpm-rpm)>24||force){
-   dial($('tach').getContext('2d'),rpm,Drive.models[p.type].redline);lastRpm=rpm;
+  label($('gear'),gear<0?'R':gear||'N');
+  const limit=Drive.models[p.type].redline||8000;
+  if(Math.abs(lastRpm-rpm)>24||limit!==lastLimit||force){
+   if(lastLimit!==limit){dial=dialFace(limit);lastLimit=limit}
+   dial($('tach').getContext('2d'),rpm);lastRpm=rpm;
   }
-  $('district').textContent=p.x>633?w.region.district(p.x,p.z):district(p.x,p.z);
-  $('street').textContent=p.x>633?p.roadName||'Route 1':street(p.x,p.z);
+  label($('district'),p.x>633?w.region.district(p.x,p.z):district(p.x,p.z));
+  label($('street'),p.x>633?p.roadName||'Route 1':street(p.x,p.z));
   const climate=s.climate;
-  $('worldTime').textContent=climate.time();$('skyNow').textContent=climate.weather;
+  label($('worldTime'),climate.time());label($('skyNow'),climate.weather);
   const door=s.nearDoor;
-  $('enter').hidden=!s.inside&&!door;
-  if(s.inside||door)$('enter').querySelector('span').textContent=s.inside?'Leave '+s.inside.room.name:'Enter '+door.name;
-  $('tips').hidden=s.active || s.driving || !!s.parked;
-  $('walking').hidden=!s.parked;
-  $('parking').hidden=!s.parked;
+  hide($('enter'),!s.inside&&!door);
+  if(s.inside||door)label($('enter').querySelector('span'),s.inside?'Leave '+s.inside.room.name:'Enter '+door.name);
+  hide($('tips'),s.active||s.driving||s.parked);
+  hide($('walking'),!s.parked);
+  hide($('parking'),!s.parked);
   if(s.parked){
    const near=Foot.near(p,s.parked);
-   $('parking').querySelector('kbd').textContent=near?'F':'R';
-   $('parking').querySelector('span').textContent=near?(Drive.models[s.parked.type].bike?'Ride bike':'Enter car'):'Return · '+Math.round(Math.hypot(p.x-s.parked.x,p.z-s.parked.z))+' m';
+   label($('parking').querySelector('kbd'),near?'F':'R');
+   label($('parking').querySelector('span'),near?(Drive.models[s.parked.type].bike?'Ride bike':'Enter car'):'Return · '+Math.round(Math.hypot(p.x-s.parked.x,p.z-s.parked.z))+' m');
   }
-  $('challenge').hidden=!!s.test||s.active||!!goal||speed>8||p.x>633;
-  $('eventName').textContent=races[s.quick].name;
-  if(!s.inside&&!s.test)map(w,s,atlas,false);
-  $('timing').hidden=!s.active&&!s.test;
+  hide($('challenge'),!!s.test||s.active||!!goal||speed>8||p.x>633);
+  label($('eventName'),races[s.quick].name);
+  if(!s.inside&&!s.test)map(w,s,atlas,false,regionLayer);
+  hide($('timing'),!s.active&&!s.test);
   if(s.test){
    const t=s.test,spec=Drive.models[p.type];
-   $('timer').textContent=clock(t.elapsed);
-   $('checkpoints').textContent=t.finished?'FINISH':(Math.max(0,-p.z)/1000).toFixed(2)+' / 12 KM';
-   $('runName').textContent=spec.name;
-   $('peak').textContent=t.peak.toFixed(spec.top%1?3:1)+' km/h peak';
-   $('split').textContent='0–100 km/h   ·   '+(t.hundred?t.hundred.toFixed(2)+' s':'—');
+   label($('timer'),clock(t.elapsed));
+   label($('checkpoints'),t.finished?'FINISH':(Math.max(0,-p.z)/1000).toFixed(2)+' / 12 KM');
+   label($('runName'),spec.name);
+   label($('peak'),t.peak.toFixed(spec.top%1?3:1)+' km/h peak');
+   label($('split'),'0–100 km/h   ·   '+(t.hundred?t.hundred.toFixed(2)+' s':'—'));
   }else if(s.active){
-   $('timer').textContent=clock(s.elapsed);
-   $('checkpoints').textContent='CHECKPOINT  '+s.index+' / '+s.race.points.length;
+   label($('timer'),clock(s.elapsed));
+   label($('checkpoints'),'CHECKPOINT  '+s.index+' / '+s.race.points.length);
   }
-  const tag=$('marker');tag.hidden=!goal||!proj||mode==='count'||!$('callout').hidden;
+  const tag=$('marker');hide(tag,!goal||!proj||mode==='count'||!$('callout').hidden);
   if(!tag.hidden){
    const d=Math.round(Math.hypot(goal[0]-p.x,goal[1]-p.z));
    const bearing=Math.atan2(goal[0]-p.x,p.z-goal[1])+p.yaw;
@@ -239,7 +305,7 @@ function createDash(w){
      if(Math.abs(cross)>1000)hint=cross>0?'RIGHT · ':'LEFT · ';
     }
    }
-   tag.querySelector('strong').textContent=hint+(d>=1000?(d/1000).toFixed(1)+' KM':d+' M');
+   label(tag.querySelector('strong'),hint+(d>=1000?(d/1000).toFixed(1)+' KM':d+' M'));
    tag.querySelector('i').style.transform='rotate('+(Math.abs(side)<.83?45:side>0?-45:135)+'deg)';
   }
  }

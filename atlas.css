@@ -50,6 +50,15 @@
 }
 #regionCanvas {display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:crosshair}
 #regionCanvas:active {cursor:grabbing}
+.atlasScope{
+ display:flex;gap:2px;position:absolute;top:12px;left:50%;transform:translateX(-50%);
+ border:1px solid #ffffff29;border-radius:10px;padding:3px;background:#091620ef;box-shadow:0 3px 12px #0004;
+}
+#regionPanel .atlasScope button {
+ width:auto;padding:0 14px;height:32px;font-size:14px;background:transparent;backdrop-filter:none;border-radius:7px;
+}
+#regionPanel .atlasScope button:hover{background:#304452}
+#regionPanel .atlasScope button[aria-pressed=true]{background:var(--gold);color:var(--ink)}
 .atlasTools {position:absolute;top:14px;right:14px;display:flex;gap:5px;flex-direction:column}
 #regionPanel .atlasTools button {
  width:40px;height:40px;padding:0;border:1px solid #ffffff26;font:500 24px/1 var(--face);
@@ -73,7 +82,7 @@
  .atlasHeading{display:none}
  .atlasNav{grid-row:1}
  .atlasSheet{grid-row:2}
- .atlasTools{top:12px;flex-direction:row}
+ .atlasTools{top:12px;right:9px}
  .atlasTools button:nth-child(3){margin:0!important}
  .atlasList{grid-row:3;display:flex;gap:6px;overflow-x:auto;touch-action:pan-x;padding:0 0 4px;scrollbar-width:none}
  #regionPanel .atlasPlace {flex:none;background:#ffffff0a;width:auto;padding:0 12px}
@@ -81,6 +90,10 @@
  .atlasChoice{grid-row:4;padding:0;border:0}
  .atlasChoice p{font-size:13px}
  .atlasActions{grid-row:5}
+}
+@media(max-width:760px){
+ #regionPanel .atlasScope button{font-size:13px;padding:0 10px}
+ #regionPanel .atlasTools button{height:34px;width:34px}
 }
 @media(max-height:560px){
  #overlay:has(#regionPanel:not([hidden])){padding:10px}

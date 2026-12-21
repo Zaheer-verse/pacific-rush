@@ -233,6 +233,7 @@
     return false;
    }
    for(const s of segs){
+    if(s.road.kind==='metro')continue;
     if(Math.floor((s.ax+s.bx)/2/size)!==i||Math.floor((s.az+s.bz)/2/size)!==j)continue;
     const {at,len,start}=frame(s);
     if(!(len>.01))continue;

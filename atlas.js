@@ -68,11 +68,14 @@
    </div>
    <div class="atlasSheet">
     <canvas id="regionCanvas" aria-label="Region roads. Drag to pan, scroll or pinch to zoom, tap to mark a destination."></canvas>
+    <div class="atlasScope" role="group" aria-label="Map extent">
+     <button id="atlasMetro" title="Show Santa Palma and downtown districts">Metro</button>
+     <button id="atlasFit" title="Show whole region" aria-label="Show whole region">Country</button>
+    </div>
     <div class="atlasTools">
      <button id="atlasIn" title="Zoom in" aria-label="Zoom in">+</button>
      <button id="atlasOut" title="Zoom out" aria-label="Zoom out">−</button>
      <button id="atlasLocate" title="Center on player" aria-label="Center on player"><svg><use href="#i-nav"/></svg></button>
-     <button id="atlasFit" title="Show whole region" aria-label="Show whole region"><svg><use href="#i-map"/></svg></button>
     </div>
     <div class="atlasNote">Drag to pan &nbsp; · &nbsp; Select a stop or mark a road</div>
    </div>`;
@@ -81,7 +84,29 @@
   const canvas=$('#regionCanvas'),ctx=canvas.getContext('2d'),list=$('.atlasList');
   const places=region.places, center={x:half,z:0};
   let state,chosen,overview,batches,detail,points=[],route=[];
-  let zoom=1,scale=0,width=0,height=0,pending=0,fineTimer=0;
+  let zoom=1,scale=0,width=0,height=0,pending=0,fineTimer=0,scope='metro';
+  // Fit both ends of the bridge and every downtown district. The terrain and
+  // GPS layers retain the same coordinates at every zoom.
+  const metroBounds=[0,-2400,7000,2400];
+  for(const town of region.towns){
+   metroBounds[0]=Math.min(metroBounds[0],town.x-100);
+   metroBounds[1]=Math.min(metroBounds[1],town.z-260);
+   metroBounds[2]=Math.max(metroBounds[2],town.x+280);
+   metroBounds[3]=Math.max(metroBounds[3],town.z+260);
+  }
+  const baseScale=()=>Math.max(1,Math.min(width,height)-58)/extent;
+  function frame(l,t,r,b,limit){
+   const availableX=Math.max(80,width-120),availableY=Math.max(80,height-114);
+   zoom=clamp(Math.min(availableX/Math.max(1,r-l),availableY/Math.max(1,b-t))/baseScale(),1,limit);
+   center.x=(l+r)/2+12/(zoom*baseScale());
+   center.z=(t+b)/2-10/(zoom*baseScale());
+  }
+  function preset(name){
+   scope=name;
+   if(name==='metro')frame(...metroBounds,192);
+   else if(name==='country'){zoom=1;center.x=half;center.z=0}
+   redraw();
+  }
   const rows=places.map((place,i)=>{
    const b=document.createElement('button');
    b.className='atlasPlace';b.dataset.index=i;
@@ -116,8 +141,7 @@
      for(const [x,z] of route){
       l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,z);bottom=Math.max(bottom,z);
      }
-     center.x=(l+r)/2;center.z=(t+bottom)/2;
-     zoom=clamp(extent*.75/Math.max(1,r-l,bottom-t),1,40);
+     scope=null;frame(l,t,r,bottom,52);
     }
     redraw();
    }
@@ -127,16 +151,19 @@
   }
   function roads(){
    const dx=(width/2+12)/scale,dz=(height/2+12)/scale;
-   const paths={highway:new Path2D(),street:new Path2D(),ramp:new Path2D(),bridge:new Path2D()};
+   const paths={highway:new Path2D(),street:new Path2D(),ramp:new Path2D(),bridge:new Path2D(),metro:new Path2D()};
+   const stride=scale*104<1.6?6:scale*104<4?3:1;
    for(const b of batches){
     if(b.right<center.x-dx||b.left>center.x+dx||b.bottom<center.z-dz||b.top>center.z+dz)continue;
+    // Avoid filling the whole metro with a solid block of pavement at country scale.
+    if(b.kind==='metro'&&stride>1&&Math.round((b.right-b.left>b.bottom-b.top?b.top:b.left)/104)%stride)continue;
     (paths[b.kind]||paths.street).addPath(zoom<3?b.coarse:b.path);
    }
-   const rgba={street:'#9bb1bb',ramp:'#cbd6da',highway:'#f2d68a',bridge:'#82ecff'};
+   const rgba={metro:'#7da2ae',street:'#9bb1bb',ramp:'#cbd6da',highway:'#f2d68a',bridge:'#82ecff'};
    ctx.lineJoin=ctx.lineCap='round';
-   for(const border of [true,false])for(const key of ['street','ramp','highway','bridge']){
+   for(const border of [true,false])for(const key of ['metro','street','ramp','highway','bridge']){
     const broad=key==='highway'||key==='bridge';
-    const weight=Math.max(broad?2.3:1.05,Math.log2(zoom)*.65+(broad?2:.1),scale*(broad?18:10));
+    const weight=key==='metro'?Math.max(.85,scale*18):Math.max(broad?2.3:1.05,Math.log2(zoom)*.65+(broad?2:.1),scale*(broad?18:10));
     ctx.strokeStyle=border?'#142332':rgba[key];
     ctx.lineWidth=(weight+(border?1.7:0))/scale;
     ctx.stroke(paths[key]);
@@ -155,7 +182,8 @@
    all.sort((a,b)=>Number(b.place===chosen)-Number(a.place===chosen));
    points=[];
    ctx.font='bold 12px Bahnschrift, Arial';ctx.textBaseline='middle';ctx.textAlign='center';
-   const blocked=[];
+   const blocked=[[player.x-14,player.z-16,player.x+14,player.z+16],[0,0,42,52],
+    [width/2-92,0,width/2+92,56],[width-61,0,width,167]];
    for(const p of all){
     if(p.x<0||p.z<0||p.x>width||p.z>height||points.some(q=>distance(p,q)<30))continue;
     const active=p.place===chosen;
@@ -174,10 +202,11 @@
    ctx.font='600 13px Bahnschrift, Arial';ctx.textAlign='left';ctx.lineJoin='round';
    for(const p of points){
     const text=p.place.name,w=ctx.measureText(text).width;
-    for(const [x,y] of [[p.x+19,p.z],[p.x-w-19,p.z],[p.x-w/2,p.z-28],[p.x-w/2,p.z+28]]){
-     if(x<8||x+w>width-8||y<14||y>height-34||(x+w>width-65&&y<220))continue;
+    const mid=clamp(p.x-w/2,10,width-w-10);
+    for(const [x,y] of [[mid,p.z+26],[mid,p.z-26],[p.x+19,p.z],[p.x-w-19,p.z]]){
+     if(x<8||x+w>width-8||y<14||y>height-34)continue;
      if(blocked.some(([l,t,r,b])=>x<r&&x+w>l&&y-9<b&&y+9>t))continue;
-     ctx.strokeStyle='#0c1722';ctx.lineWidth=4;ctx.strokeText(text,x,y);
+     ctx.fillStyle='#0c1b29e8';ctx.fillRect(x-4,y-10,w+8,19);
      ctx.fillStyle=p.place===chosen?gold:'#fff';ctx.fillText(text,x,y);
      blocked.push([x-6,y-11,x+w+6,y+11]);break;
     }
@@ -186,7 +215,9 @@
   function paint(){
    pending=0;
    if(panel.hidden||!width||!height)return;
-   scale=zoom*(Math.min(width,height)-58)/extent;
+   scale=zoom*baseScale();
+   $('#atlasMetro').setAttribute('aria-pressed',String(scope==='metro'));
+   $('#atlasFit').setAttribute('aria-pressed',String(scope==='country'));
    center.x=clamp(center.x,0,extent);center.z=clamp(center.z,-half,half);
    ctx.fillStyle='#132533';ctx.fillRect(0,0,width,height);
    ctx.save();ctx.translate(width/2,height/2);ctx.scale(scale,scale);ctx.translate(-center.x,-center.z);
@@ -223,12 +254,12 @@
    const dpi=Math.min(2,devicePixelRatio||1);
    width=canvas.clientWidth;height=canvas.clientHeight;
    canvas.width=Math.round(width*dpi);canvas.height=Math.round(height*dpi);
-   ctx.setTransform(dpi,0,0,dpi,0,0);redraw();
+   ctx.setTransform(dpi,0,0,dpi,0,0);preset(scope);
   }
   function adjust(factor,from,to=from){
    if(!scale)return;
    const pt=world(from);
-   zoom=clamp(zoom*factor,1,192);scale=zoom*(Math.min(width,height)-58)/extent;
+   scope=null;zoom=clamp(zoom*factor,1,192);scale=zoom*baseScale();
    center.x=pt.x-(to.x-width/2)/scale;
    center.z=pt.z-(to.z-height/2)/scale;
    redraw();
@@ -265,8 +296,9 @@
   },{passive:false});
   $('#atlasIn').onclick=()=>adjust(2,{x:width/2,z:height/2});
   $('#atlasOut').onclick=()=>adjust(.5,{x:width/2,z:height/2});
-  $('#atlasFit').onclick=()=>{zoom=1;center.x=half;center.z=0;redraw()};
-  $('#atlasLocate').onclick=()=>{zoom=56;center.x=state.p.x;center.z=state.p.z;redraw()};
+  $('#atlasFit').onclick=()=>preset('country');
+  $('#atlasMetro').onclick=()=>preset('metro');
+  $('#atlasLocate').onclick=()=>{scope=null;zoom=56;center.x=state.p.x;center.z=state.p.z;redraw()};
   $('#atlasCity').onclick=()=>actions.city();
   $('#atlasClose').onclick=()=>actions.close();
   $('#atlasTravel').onclick=()=>actions.travel(chosen);
@@ -279,8 +311,9 @@
     overview??=relief(region,0,-half,extent,320);
     batches??=roadPaths(region.roads);
     rows.forEach((button,i)=>button.lastElementChild.textContent=km(distance(s.p,places[i])));
-    choose(places[1]||places[0],false);
-    list.scrollTop=list.scrollLeft=0;center.x=half;center.z=0;zoom=1;resize();
+    const goal=!s.active&&s.goal?{x:s.goal[0],z:s.goal[1],y:s.goal[2]}:null;
+    choose(goal?(places.find(p=>distance(p,goal)<10)||goal):(places[1]||places[0]),false);
+    list.scrollTop=list.scrollLeft=0;scope='metro';resize();
    },
    hide(){
     panel.hidden=true;fingers.clear();pressed=null;

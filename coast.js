@@ -56,7 +56,30 @@
           line(a+.021,0,a+.021,h,.015,'#e9dcc5'); line(0,a+.021,w,a+.021,.015,'#e9dcc5');
         }
       } else {
-        if(!intersection) {
+        // Reuse this baked surface in every block. No extra material pass
+        // or random draws here, so tree locations and collisions stay fixed.
+        if(intersection) {
+          // Rubber at the entrances follows both wheels through the turn.
+          c.save();
+          for(let corner=0;corner<4;corner++){
+            for(const r of [2.25,6.75])for(const offset of [-.85,.85]){
+              for(const width of [1.04,.61,.31]){
+                c.beginPath();c.arc(0,0,r+offset,0,Math.PI*.5);
+                c.lineWidth=width;c.strokeStyle='#1716220e';c.stroke();
+              }
+            }
+            c.translate(w,0);c.rotate(Math.PI*.5);
+          }
+          c.restore();
+        }else{
+          // Milled asphalt repairs and the tar joints around utility cuts.
+          for(const [x,y,a,b] of [[1.1,18.4,2.85,4.1],[5.4,47,1.02,8.28],
+            [10.35,27.12,2.24,5.08],[13.92,57.6,2.79,3.59],[11.48,75.2,2.48,1.15]]){
+            c.fillStyle='#191c2a29';c.fillRect(x,y,a,b);
+            c.lineWidth=.041;c.strokeStyle='#1c1b255a';c.strokeRect(x,y,a,b);
+            line(x+.045,y+.037,x+a-.029,y+.037,.022,'#bdbcbc44');
+          }
+          for(const x of [4.32,9.01,13.34])line(x,0,x,h,.047,'#1b18252c');
           // The aggregate polishes in wheel tracks and darkens beside the gutter.
           for(const lane of [2.25,6.75,11.25,15.75]){
             for(const side of [-.85,.85]){
@@ -77,6 +100,13 @@
             line(9.145,5.5,9.145,h-5.5,.133,yellow);
             line(17.48,4,17.48,h-4,.107,white);
             line(17.85,0,17.85,h,.28,'#827f78');
+            line(17.72,0,17.72,h,.036,'#211d2684');
+            for(let y=.6;y<h;y+=2.52)line(17.73,y,18,y,.025,'#27232f83');
+            for(const y of [19,47,70]){
+              const dirt=c.createLinearGradient(17.41,0,17.91,0);
+              dirt.addColorStop(0,'#51403300');dirt.addColorStop(1,'#4f38269f');
+              c.fillStyle=dirt;c.fillRect(17.41,y-1.17,.59,3.3);
+            }
             line(17.925,0,17.925,6.5,.135,'#bc5343');
             line(17.925,h-6.5,17.925,h,.135,'#bc5343');
             for(let y=6;y<h-6;y+=7.55) line(13.5,y,13.5,y+3.05,.118,white);
@@ -87,6 +117,12 @@
             // Zebra stripes, stop line and straight-ahead arrows.
             line(9,4.93,17.71,4.93,.34,white);
             for(let x=.65; x<17.8; x+=1.04) line(x,.68,x,3.58,.55,white);
+            for(const lane of [2.25,6.75,11.25,15.75])for(const axle of [-.85,.85]){
+              const x=lane+axle;
+              const worn=c.createLinearGradient(x-.45,0,x+.45,0);
+              worn.addColorStop(0,'#44434a00');worn.addColorStop(.5,'#44434a52');worn.addColorStop(1,'#44434a00');
+              c.fillStyle=worn;c.fillRect(x-.45,.3,.9,4.92);
+            }
             c.fillStyle=white;
             for(const lane of [11.24,15.75]){
               c.save(); c.translate(lane,10.8);
@@ -119,7 +155,10 @@
       }
       const pixels = c.getImageData(0,0,c.canvas.width,c.canvas.height), p = pixels.data;
       for(let i=0;i<p.length;i+=4){
-        const v = (rand()-.5)*(sidewalk?22:42) + (rand()<.045?-32:0);
+        // Chip the road paint with the same aggregate pattern as the base.
+        const grit=rand(),pit=rand();
+        const paint=!sidewalk&&p[i]>148;
+        const v=(grit-.5)*(sidewalk?22:paint?54:38)+(pit<.045?(paint?-102:-32):0);
         p[i]+=v; p[i+1]+=v; p[i+2]+=v;
       }
       c.putImageData(pixels,0,0);
@@ -165,18 +204,18 @@
           prev=p; prev2=q;
         }
       }
-      geometry() {
+      geometry(uv=false,colors=true) {
         const g=new T.BufferGeometry();
         g.setAttribute('position',new T.Float32BufferAttribute(this.p,3));
-        g.setAttribute('color',new T.Float32BufferAttribute(this.c,3));
-        g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));
+        if(colors)g.setAttribute('color',new T.Float32BufferAttribute(this.c,3));
+        if(uv)g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));
         g.setIndex(this.index);
         g.computeVertexNormals(); g.computeBoundingSphere();
         this.p=this.c=this.uv=this.index=null;
         return g;
       }
       mesh(mat,shadow=false){
-        const obj=new T.Mesh(this.geometry(),mat);
+        const obj=new T.Mesh(this.geometry(!!mat.map,mat.vertexColors),mat);
         obj.castShadow=shadow; obj.receiveShadow=true;
         scene.add(obj); return obj;
       }
@@ -226,7 +265,9 @@
     const streetMat=paving(false,false),crossMat=paving(false,true);
     world.lamps=[];
     const sidewalkMat=paving(true,false);
-    road.mesh(streetMat); crossing.mesh(crossMat); walk.mesh(sidewalkMat); edges.mesh(plain);
+    // Shade pavement after opaque traffic and buildings for early depth rejection.
+    road.mesh(streetMat).renderOrder=2;crossing.mesh(crossMat).renderOrder=2;
+    walk.mesh(sidewalkMat).renderOrder=2;edges.mesh(plain);
     world.paving={road:streetMat,junction:crossMat,sidewalk:sidewalkMat};
 
     // Palm bark and a cutout for the individual arched leaves share one material.
@@ -269,9 +310,20 @@
         return [.62*Math.sin(t*2.44)+Math.cos(a)*r, .1+t*9.25, .47*t*t+Math.sin(a)*r];
       };
       const sides=far?4:8, levels=far?3:8;
-      for(let s=0;s<sides;s++)for(let j=0;j<levels;j++){
-        const a=s*TAU/sides,aa=a+TAU/sides,t=j/levels,tt=t+1/levels;
-        b.face(ring(t,aa),ring(t,a),ring(tt,a),ring(tt,aa),0xffffff,.65,t,.98,tt);
+      // Index adjacent segments together for continuous shading within
+      // each leaf, without joining different fronds or crossing UV seams.
+      function strip(n,left,right,color,u0,u1){
+        const col=rgb(color);
+        for(let j=0;j<=n;j++){
+          const t=j/n,k=b.p.length/3;
+          b.p.push(...left(t),...right(t));b.c.push(...col,...col);
+          b.uv.push(u0,t,u1,t);
+          if(j)b.index.push(k-2,k-1,k+1,k-2,k+1,k);
+        }
+      }
+      for(let s=0;s<sides;s++){
+        const a=s*TAU/sides,aa=a+TAU/sides;
+        strip(levels,t=>ring(t,aa),t=>ring(t,a),0xffffff,.65,.98);
       }
       for(let i=0;i<23;i++) {
         const phi = i*2.39996,cos=Math.cos(phi),sin=Math.sin(phi);
@@ -285,17 +337,19 @@
           return [.42+r*cos-sin*width*k,9.24+up*t+curl*4*t*(1-t)+k*.2*Math.cos(phi),.47+r*sin+cos*k*width];
         }
         if(far && i%2) continue;
-        const segments=far?2:6;
-        for(let j=0;j<segments;j++) {
-          const t=j/segments,tt=t+1/segments;
-          b.face(p(t,-1),p(t,1),p(tt,1),p(tt,-1),shade,0,t,.617,tt);
-        }
+        strip(far?2:6,t=>p(t,-1),t=>p(t,1),shade,0,.617);
       }
-      return b.geometry();
+      return b.geometry(true);
     }
     // Compact the active instance buffers only when crossing a small distance.
     // Distant palm crowns retain their silhouette without the cost of close foliage.
     const refreshInstances=[];
+    function upload(attr,count){
+      if(!count)return;
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0,count*attr.itemSize);
+      attr.needsUpdate=true;
+    }
     function instances(geometry,material,distance,lowGeometry=null) {
       const transforms=[];
       return {
@@ -323,8 +377,8 @@
               const pool=far&&d>110**2?far:near;
               pool.setMatrixAt(pool.count++,m);
             }
-            near.instanceMatrix.needsUpdate=true;
-            if(far)far.instanceMatrix.needsUpdate=true;
+            upload(near.instanceMatrix,near.count);
+            if(far)upload(far.instanceMatrix,far.count);
           });
         }
       };
@@ -448,7 +502,7 @@
         activeSignals.push(s);
         for(const bulb of s.bulbs) lenses.setMatrixAt(lenses.count++,bulb);
       }
-      lenses.instanceMatrix.needsUpdate=true;
+      upload(lenses.instanceMatrix,lenses.count);
     });
     const red = new T.Color(0xff3132), off=new T.Color(0x231e24), green=new T.Color(0x38ff9d), amber=new T.Color(0xffaf12);
     function switchLights(time) {
@@ -463,7 +517,7 @@
           lenses.setColorAt(i++,state===2?green:off);
         }
       }
-      if(dirty) lenses.instanceColor.needsUpdate=true;
+      if(dirty)upload(lenses.instanceColor,lenses.count);
     }
     scene.add(lenses);
 

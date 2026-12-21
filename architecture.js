@@ -377,8 +377,8 @@
       }
     }
     if(country){
-      for(const town of region.towns)for(let i=-3;i<3;i++)for(let j=-3;j<3;j++)
-        block(town.x+128*i+64,town.z+128*j+64,52.5,(i===0||i===-1||j===0||j===-1)?8:4);
+      for(const town of region.towns)for(let i=-5;i<5;i++)for(let j=-5;j<5;j++)
+        block(town.x+104*i+52,town.z+104*j+52,37.7,(i===0||i===-1||j===0||j===-1)?8:4);
     }else{
       for(let i=0;i<world.xs.length-1;i++)for(let j=0;j<world.zs.length-1;j++)
         block(world.xs[i]+52,world.zs[j]+52,40.35,i===0?13:8);
@@ -597,7 +597,7 @@
       const qx=p.px-x,qz=p.pz-z;
       p.dist=qx*qx+qz*qz;
       if(p.dist>116*116)return;
-      if(country)p.py=region.height(p.px,p.pz);
+      if(country)p.py=region.height(p.px,p.pz)+.115;
       // Project vehicle motion onto the pavement. Step to the nearest side
       // before an approaching car reaches the curb, then ease back in lane.
       let ax=0,az=0,react=0;
@@ -659,7 +659,7 @@
       }
       const distance=Number.isFinite(lastX)?Math.min(4*dt,Math.hypot(p.px-lastX,p.pz-lastZ)):step;
       p.phase=(p.phase+distance/(p.scale*(p.style===0?1.92:1.314)))%1;
-      if(country&&(p.ax||p.az))p.py=region.height(p.px,p.pz);
+      if(country&&(p.ax||p.az))p.py=region.height(p.px,p.pz)+.115;
       if(!p.fx&&!p.fz){p.fx=p.dx;p.fz=p.dz}
       const yaw=Math.atan2(p.fx,p.fz);
       const angle=Math.atan2(p.dx*p.fz-p.dz*p.fx,p.dx*p.fx+p.dz*p.fz);

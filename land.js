@@ -219,7 +219,7 @@
  function createTile(scene,region,key,i,j,mats){
   const objects=[],b=new Batch(),props=[],mills=[],rand=random(seedFor(i,j)),pick=a=>a[Math.floor(rand()*a.length)];
   const x0=i*size+720,z0=j*size,midx=x0+size/2,midz=z0+size/2;
-  const town=region.towns.find(t=>Math.abs(t.x-midx)<595&&Math.abs(t.z-midz)<595);
+  const town=region.towns.find(t=>!t.metro&&Math.abs(t.x-midx)<595&&Math.abs(t.z-midz)<595);
   const local=region.segments(midx,midz,215);
   function add(mesh){scene.add(mesh);objects.push(mesh)}
   const {mesh,low}=ground(region,x0,z0,town,mats.grass,local);add(mesh);
@@ -228,6 +228,7 @@
    plane.position.set(midx,-1.9,midz);add(plane);
   }
   function clear(x,z,r){
+   if(region.inMetro(x,z,r+18))return false;
    if(x<729&&Math.abs(z)<740 || x<630)return false;
    for(const s of local){
     const a=x-s.ax,q=z-s.az,dx=s.bx-s.ax,dz=s.bz-s.az;
@@ -490,6 +491,7 @@
     const key='land:'+i+':'+j;
     if(loaded.has(key)||i===-1&&Math.abs(j+.5)*size<624)continue;
     const dx=720+(i+.5)*size-x,dz=(j+.5)*size-z,d2=dx*dx+dz*dz;
+    if(region.inMetro(x+dx,z+dz,-size*.5))continue;
     if(d2<675**2)pending.push({i,j,key,d2});
    }
    pending.sort((a,b)=>b.d2-a.d2);

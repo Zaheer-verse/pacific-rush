@@ -44,7 +44,7 @@ function makeWorld(region=null){
  return {xs,zs,streetX,streetZ,green,blocks,region,box:add,pole:(x,z,r=.24)=>add(x,z,r*2,r*2,r),near};
 }
 function spawn(x=2.25,z=65,yaw=0,type='sport'){
- return {x,z,yaw,type,v:0,side:0,steer:0,spin:0,impact:0,lat:0,acc:0,slide:0,mileage:0,stop:0,ground:0};
+ return {x,z,yaw,type,v:0,side:0,steer:0,spin:0,impact:0,lat:0,acc:0,slide:0,drift:0,mileage:0,stop:0,ground:0};
 }
 // Wheelbase, collision half-width and axle-to-bumper capsule reach are metres.
 // Timed full-throttle splits [km/h, seconds] on a dry level road.
@@ -72,6 +72,29 @@ const models={
  bike:{name:'Kestrel R',label:'Superbike',mass:278,base:1.44,width:.455,reach:.59,power:12.6,brake:12.8,grip:12.2,bike:true},
  scrambler:{name:'Dune 650',label:'Scrambler',mass:259,base:1.50,width:.455,reach:.68,power:9.35,brake:11.5,grip:11.3,trail:true,bike:true}
 };
+// Service brakes are tuned for short urban stops. Give every chassis the
+// same proportional increase, retaining mass and wet-surface differences.
+for(const spec of Object.values(models))spec.brake*=1.38;
+// Car handling calibration. Response scales steering and yaw damping,
+// aero is the extra fraction of lateral grip at 60 m/s. Lift adds
+// engine braking in m/s² at road speed with the throttle closed.
+const chassis={
+ sport:    {response:1.05,aero:.045,lift:.49},
+ gt:       {response:.99,aero:.04,lift:.39},
+ muscle:   {response:.96,aero:.02,lift:.67},
+ sedan:    {response:.94,aero:.01,lift:.37},
+ suv:      {response:.89,aero:0,lift:.44},
+ f80:      {response:1.16,aero:.21,lift:.82},
+ chiron:   {response:1.01,aero:.10,lift:.61},
+ chiron300:{response:.98,aero:.075,lift:.55}
+};
+// Smooth the transition from linear steering to saturated tyre force.
+// Small inputs keep their full precision without hitting a hard yaw stop.
+function cornerRate(request,limit){
+ const fraction=Math.abs(request)/limit;
+ if(fraction<=.68)return request;
+ return Math.sign(request)*limit*(.68+.32*Math.tanh((fraction-.68)/.32));
+}
 function acceleration(spec,speed){
  let v0=0,t0=0;
  for(const [kmh,t1] of spec.curve){
@@ -217,38 +240,128 @@ function tick(p,u,dt,w,cars){
  }
  const oldX=p.x,oldZ=p.z,country=w.region&&p.x>633;
  const off=country?p.paved===false:Math.min(Math.abs(p.x-nearStreet(p.x)),Math.abs(p.z-nearStreet(p.z)))>9;
- const wet=1-.24*(w.wetness||0);
+ // A water film costs more grip at speed, especially on narrow tyres.
+ const water=clamp(w.wetness||0,0,1);
+ const film=clamp((speed-22)/29,0,1);
+ const wet=1-.24*water-(spec.bike?.13:.10)*water*water*film*film;
  const grip=spec.grip*(off?(spec.trail?.86:.56):1)*wet;
- const braking=u.gas*v<0;
+ // The rear tyres break loose gradually. Limit the angle on two wheels
+ // and restore traction faster when steering against the direction of slip.
+ const turn=Number.isFinite(u.turn)?clamp(u.turn,-1,1):0;
+ const lever=!!u.drift&&!u.brake;
+ const entry=clamp((v-4)/9,0,1);
+ const arm=spec.bike?0:.46*spec.base;
+ const counter=(spec.bike||speed>7)&&(p.side+arm*p.spin)*turn<-.55;
+ const unlock=lever?entry*clamp(Math.abs(turn)*1.7,0,1):0;
+ p.drift=follow(p.drift||0,unlock,counter?16:lever?10:7.5,dt);
+ if(p.drift<.0001)p.drift=0;
+ const drift=p.drift*(spec.bike?.58:1);
+ // Hold brakes take priority over throttle. A shared brake/reverse key
+ // gets a short neutral detent only when stopping from forward motion.
+ const hold=u.brake||lever&&!unlock;
+ let gas=hold?-Math.sign(v):Number.isFinite(u.gas)?clamp(u.gas,-1,1):0;
+ if(hold||gas>=0)p.stop=0;
+ else if(v>0)p.stop=.34;
+ else if(p.stop>0){p.stop=Math.max(0,p.stop-dt);gas=0}
+ const braking=gas*v<0;
+ // Steering demand sets how much grip the brakes must leave for turning.
+ // A quick rack makes small, low-speed changes of direction responsive.
+ const car=chassis[p.type];
+ let corner=grip*1.64;
+ const highway=clamp((speed-13)/23,0,1);
+ if(car){
+  // Limit the useful rack travel at speed instead of clipping every
+  // steering input at the grip limit. The driver can still ask for more
+  // grip than is available in the rain or on loose terrain.
+  const factor=1.51-.48*highway+Math.min(.52,car.aero*speed*speed/3600);
+  corner=grip*factor;
+  const lock=.73/(1+speed*.023+speed*speed*.0012);
+  const useful=Math.atan(1.42*spec.base*spec.grip*factor/Math.max(1,speed*speed));
+  const target=Math.min(lock,useful)*turn*(.76+.24*Math.abs(turn));
+  const rate=turn*p.steer<0?35:!turn?30:22-7*highway;
+  p.steer=follow(p.steer,target,rate*car.response,dt);
+ }else{
+  const maxTurn=.54/(1+speed*.023+speed*speed*.0012);
+  p.steer=follow(p.steer,maxTurn*turn,turn*p.steer<0?32:22,dt);
+ }
+ const curvature=Math.tan(p.steer)/spec.base;
+ const demand=clamp(speed*speed*Math.abs(curvature)/corner,0,1);
+ // Friction ellipse. Under heavy braking, reserve a portion of the force
+ // for turning, like ABS. Off pavement even a straight stop takes longer.
+ const stopping=spec.brake*wet*(off?(spec.trail?.78:.54):1);
+ const reserve=demand*(spec.bike?.52:.60);
+ const brakeForce=stopping*Math.sqrt(1-reserve*reserve);
  const loss=.22+speed*speed*(spec.top?.0004:.00073);
  const motor=spec.top?Math.min(grip*1.15,loss+acceleration(spec,speed)):
   spec.power*(off&&spec.trail?1.17:1)/(1+(speed/28)**1.42);
- const drive=braking?spec.brake*wet*u.gas:u.gas<0?(spec.bike?2:4.8)*u.gas:motor*u.gas;
- const friction=(loss+(u.gas?0:.57)+(off?speed*(spec.trail?.085:.2):0)+(u.drift?7.6:0));
+ const drive=braking?brakeForce*gas:gas<0?(spec.bike?2:4.8)*gas:Math.min(motor,grip*1.15)*gas;
+ // Ease off engine braking as the driver feathers either pedal. The
+ // measured full-throttle splits and full brake pressure stay unchanged.
+ const coast=car?(.4+car.lift*Math.min(1,speed/18))*(1-Math.abs(gas))**2:(gas?0:.57);
+ const friction=(loss+coast+(off?speed*(spec.trail?.085:.2):0)+(lever&&!hold?mix(7.6,gas>0?2.1:5.1,p.drift):0));
  let next=v+(drive-(country&&speed>.32?9.81*(p.grade||0):0))*dt;
  if(braking && Math.sign(next)!==Math.sign(v))next=0;
  next=Math.sign(next)*Math.max(0,Math.abs(next)-friction*dt);
  p.v=clamp(next,spec.bike?-3.2:-13.5,spec.top?spec.top/3.6:72);
  p.acc=follow(p.acc,(p.v-v)/dt/9.81,8,dt);
- // Quick rack with a reduced lock at road speeds. A reversal crosses centre
- // faster than the initial turn. Keep the extra response within tire capacity.
- const maxTurn=(spec.bike?.54:.73)/(1+speed*.023+speed*speed*.0012);
- p.steer=follow(p.steer,maxTurn*u.turn,u.turn*p.steer<0?32:22,dt);
- const corner=grip*(spec.bike?1.64:1.51);
- const limit=corner/Math.max(speed,3.1);
- const requested=p.v*Math.tan(p.steer)/spec.base;
- const spinTarget=clamp(requested,-limit,limit)*(u.drift?1.58:1);
+ // A car accelerating hard pushes wide as its front tyres unload. At
+ // full brake pressure retain a small steering margin for the slip already
+ // present in the chassis. Let the rear axle break free on the handbrake.
+ const used=braking?Math.abs(drive)/stopping:Math.abs(drive)/(grip*1.26);
+ const traction=Math.sqrt(Math.max(.12,1-used*used));
+ const load=clamp(p.acc,0,1);
+ const authority=braking?traction:mix(1,traction,.64)*(1-.055*load);
+ const limit=corner*authority/Math.max(speed,3.1);
+ // Longitudinal transfer changes front axle bite before the tyre reaches
+ // its grip limit. A lift tightens the line gradually as the load settles.
+ const biteScale=car?1-.12*clamp(p.acc,-.5,1)*Math.min(1,speed/12)*(1-drift):1;
+ const requested=p.v*curvature*biteScale;
+ const slipAngle=Math.atan2(Math.abs(p.side),Math.max(speed,2));
+ const guard=clamp((slipAngle-(spec.bike?.17:.35))/.22,0,1);
+ const yawGain=1+drift*(counter?.55:.48-1.09*guard);
+ const spinTarget=(car?cornerRate(requested,limit):clamp(requested,-limit,limit))*yawGain;
  const afterHit=clamp((p.impact-2)/10,0,1);
- p.spin=follow(p.spin,spinTarget,mix(u.drift?8:21,3,afterHit),dt);
+ const response=car?car.response*(1-.25*highway):1;
+ p.spin=follow(p.spin,spinTarget,mix(counter&&drift>0?29:(21-drift*9)*response,3,afterHit),dt);
  const angle=p.spin*dt;
  p.yaw+=angle;
- const slip=p.side*Math.cos(angle)+p.v*Math.sin(angle);
- const available=corner*(u.drift?.29:1.12)*Math.sqrt(Math.max(.47,1-(drive/19)**2));
- const restored=clamp(slip*(1-Math.exp(-dt*(u.drift?3.8:24))),-available*dt,available*dt);
- p.side=clamp(slip-restored,-13,13);
- p.v=p.v*Math.cos(angle)-slip*Math.sin(angle);
- p.slide=Math.max(Math.abs(p.side)-1.1,u.drift?speed*.45:0,0);
- p.lat=follow(p.lat,restored/dt/9.81,7,dt);
+ // Rotate the incoming velocity into the new local frame as one vector.
+ const sn=Math.sin(angle),cs=Math.cos(angle);
+ const lateral=p.side*cs+p.v*sn;
+ const forward=p.v*cs-p.side*sn;
+ // Use the velocity at the rolling rear contact. The centre moves
+ // towards the inside of the turn at parking speed, while at road
+ // speed the rear tyre increasingly slips outwards. Blend against
+ // actual yaw rate instead of switching off the axle at a fixed speed.
+ let bias=0,rate=24;
+ if(car){
+  const rolling=mix(curvature,p.spin/Math.max(1,speed)*Math.sign(v),clamp((speed-2)/5,0,1));
+  // At the grip limit the rear contact starts scrubbing instead of
+  // forcing the body to keep following the tight rolling circle.
+  bias=arm*rolling*(1-.72*demand*demand)*(1-drift)*(1-afterHit);
+  // For a given lateral force, tyre slip angle depends on load and
+  // surface. The corresponding lateral velocity grows with speed.
+  const stress=clamp(Math.abs(p.lat)*9.81/corner,0,1);
+  const compliance=(.034+.017*stress*stress)*(1+.14*water)/car.response;
+  const tau=.011+speed*compliance/corner;
+  rate=1/clamp(tau,.023,.093+.03*stress+.016*water);
+ }
+ // Project onto a unit axis so the lateral impulse cannot add energy.
+ const normal=1/Math.sqrt(1+bias*bias);
+ const slip=(lateral+bias*forward)*normal;
+ const bite=counter?.98:mix(.28,.86,guard);
+ const available=corner*mix(1.08,bite,drift)*authority;
+ const restored=clamp(slip*(1-Math.exp(-dt*mix(rate,3.8,drift))),-available*dt,available*dt);
+ p.side=clamp(lateral-restored*normal,-13,13);
+ p.v=forward-restored*normal*bias;
+ if(hold&&Math.abs(p.v)<.07){
+  p.v=0;
+  p.side=follow(p.side,0,18,dt);p.spin=follow(p.spin,0,18,dt);
+  if(Math.abs(p.side)<.01)p.side=0;
+ }
+ const scrub=car?Math.abs(p.side+arm*p.spin)-Math.max(1.1,speed*.044):Math.abs(p.side)-1.1;
+ p.slide=Math.max(scrub,lever&&speed>5?Math.min(4,speed*.15)*p.drift:0,0);
+ p.lat=follow(p.lat,restored*normal/dt/9.81,7,dt);
  const fx=-Math.sin(p.yaw),fz=-Math.cos(p.yaw),rx=-fz,rz=fx;
  p.x+=dt*(fx*p.v+rx*p.side);p.z+=dt*(fz*p.v+rz*p.side);
  p.mileage+=dt*Math.hypot(p.v,p.side);
@@ -376,7 +489,7 @@ function moveTraffic(cars,w,p,dt,clock,parked=null){
    if(z)a.x+=side*delta;else a.z+=side*delta;
   }
   a.braking=target<a.v-.6 || target<1;
-  a.v+=clamp(target-a.v,-10*brake*dt,(a.v<0?7:2.8)*dt);
+  a.v+=clamp(target-a.v,-13.8*brake*dt,(a.v<0?7:2.8)*dt);
   const travel=dt*a.v;
   if(a.curve){advanceTurn(a,travel);continue}
   if(planned&&gap-travel<=turnEntry){

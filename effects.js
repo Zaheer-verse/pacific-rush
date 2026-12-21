@@ -6,6 +6,19 @@
   const clamp=x=>Math.max(0,Math.min(1,x));
   const wrap=(x,start,width)=>x-width*Math.floor((x-start)/width);
   const drops=2550, capacity=360;
+  // Modelled wheel centres [rear Z, rear half-track, front Z, front half-track].
+  // Motorcycles have one contact patch per axle. Traffic uses a scaled shell.
+  const wheels={
+    sport:[1.426,.907,-1.426,.868],gt:[1.426,.907,-1.426,.868],
+    muscle:[1.533,.909,-1.533,.877],sedan:[1.483,.829,-1.483,.829],suv:[1.533,.890,-1.533,.890],
+    f80:[1.365,.83,-1.30,.8505],chiron:[1.296,.831,-1.415,.8745],chiron300:[1.296,.831,-1.415,.8745],
+    bike:[.72,0,-.72,0],scrambler:[.75,0,-.75,0],h2r:[.713,0,-.737,0],
+    m1000rr:[.7165,0,-.7405,0],s1000rr:[.7195,0,-.7375,0]
+  };
+  const trafficWheels={
+    sport:[1.426,.835,-1.426,.803],gt:[1.476,.858,-1.476,.825],
+    muscle:[1.532,.894,-1.532,.859],sedan:[1.5,.835,-1.5,.803],suv:[1.532,.926,-1.532,.890]
+  };
 
   function mistStamp(){
     const n=32, data=new Uint8Array(n*n*4).fill(255);
@@ -59,7 +72,7 @@
     const pool=Array.from({length:capacity},()=>({age:0,life:0}));
     const circles=Array.from({length:80},()=>({age:1,x:0,y:0,z:0}));
     const eye=camera.position;
-    let head=0, ring=0, lastHit=null, time=0, lastX=Infinity, lastZ=Infinity;
+    let head=0, ring=0, tyreSide=1, lastHit=null, time=0, lastX=Infinity, lastZ=Infinity;
     let decks=[],deckX=Infinity,deckZ=Infinity,deckY=Infinity;
 
     // Only elevated segments can create a rain shadow. Check the span above
@@ -135,21 +148,38 @@
           chip?.65+rand()*.49:.126+rand()*.34,hit.y-.49);
       }
     }
-    function spray(a,dt,wet,player){
-      const speed=Math.abs(a.v);
-      if(speed<4 || a.hidden)return;
-      const strength=clamp((speed-4)/24)*wet;
-      const bike=a.type==='bike'||a.type==='scrambler';
-      const rate=(player?173:72)*(bike?.56:1)*strength;
+    function tyres(a,dt,wet,player){
+      if(a.hidden)return;
+      const lateral=a.side||0,speed=Math.hypot(a.v,lateral);
+      if(speed<4)return;
+      const slip=player?clamp((a.slide||0)/6)*clamp((speed-4)/9):0;
+      const strength=clamp((speed-4)/24+.31*slip)*wet;
+      // Heat follows measured scrub, so holding the handbrake while stationary
+      // or rolling straight does not manufacture a smoke plume.
+      const smoke=slip*(.48+.52*clamp(a.drift||0))*(1-wet)**2;
+      const footprint=(!player&&trafficWheels[a.type])||wheels[a.type]||wheels.sport;
+      const amount=(player?173:72)*strength,hot=190*smoke;
+      const rate=(footprint[1]?1:.56)*(amount+hot);
       const count=Math.floor(dt*rate+rand());
       if(!count)return;
       const sx=Math.sin(a.yaw),cz=Math.cos(a.yaw),dir=Math.sign(a.v);
-      const axle=dir*(bike?.75:1.43),ground=(a.ground||0)-axle*Math.tan(a.pitch||0);
+      const slope=Math.tan(a.pitch||0);
       for(let j=0;j<count;j++){
-        const side=rand()<.5?1:-1;
-        const width=side*(bike?.04:.858),along=axle+dir*(.14+rand()*.27);
-        const out=side*(.44+rand()*1.8),push=dir*(1.4+rand()*4.1);
+        const dry=rand()*(amount+hot)<hot;
+        const index=!dry&&dir<0?2:0;
+        const side=player?(tyreSide=-tyreSide):(rand()<.5?1:-1);
+        // Stagger emissions along this frame's path, including lateral motion.
+        const lag=(j+rand())*dt/count;
+        const width=side*footprint[index+1]-lateral*lag+(rand()-.5)*.1;
+        const along=footprint[index]+a.v*lag+dir*(.08+rand()*.15);
+        const ground=(a.ground||0)-along*slope;
+        const out=side*(.44+rand()*1.8)+lateral*.18,push=dir*(1.4+rand()*4.1);
         const x=a.x+sx*along+cz*width,z=a.z+cz*along-sx*width;
+        if(dry){
+          emit('smoke',x,ground+.1,z,sx*push*.32+cz*out*.59,
+            .39+rand()*.73,cz*push*.32-sx*out*.59,.44+rand()*.55,ground);
+          continue;
+        }
         const fine=rand()<.65;
         emit(fine?'mist':'spray',x,ground+.085,z,sx*push+cz*out,
           .8+rand()*(fine?1.22:2.3)*strength,cz*push-sx*out,.175+rand()*.197,ground);
@@ -162,6 +192,11 @@
         const alpha=1-e.age/e.life;
         if(alpha<=0)continue;
         e.x+=e.vx*dt;e.z+=e.vz*dt;e.y+=e.vy*dt;
+        if(e.kind==='smoke'){
+          const fade=alpha*alpha*Math.min(1,e.age*12);
+          mist.vertex(e.x,e.y,e.z,.73,.72,.69,fade*(.49-.25*night));
+          continue;
+        }
         e.vy-=dt*(e.kind==='mist'?3:10.1);
         if(e.y<e.ground){
           if(e.kind==='spray'){e.life=0;continue}
@@ -197,10 +232,10 @@
       if(rain>.001)rainField(p,dt,rain,night);
       if(p.hit && p.hit!==lastHit)contact(p.hit);
       lastHit=p.hit;
-      if(wet>.02 && s.mode!=='garage'){
-        if(!s.parked)spray(p,dt,wet,true);
-        if(s.cars)for(const a of s.cars){
-          if((p.x-a.x)**2+(p.z-a.z)**2<42**2)spray(a,dt,wet,false);
+      if(s.mode!=='garage'){
+        if(!s.parked&&(wet>.02||p.slide>0))tyres(p,dt,wet,true);
+        if(wet>.02 && s.cars)for(const a of s.cars){
+          if((p.x-a.x)**2+(p.z-a.z)**2<42**2)tyres(a,dt,wet,false);
         }
       }
       particles(dt,night);

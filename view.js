@@ -13,12 +13,12 @@ function trails(scene){
  let i=0,prev=null;
  return (p,reset)=>{
   if(reset){a.fill(0);pos.needsUpdate=true;prev=null;return}
-  if(p.slide<1.25||p.ground>.02||Math.abs(p.v)<3){ prev=null;return }
+  if(p.slide<1.25||p.paved===false||p.ground>.1&&!p.paved||Math.abs(p.v)<3){ prev=null;return }
   if(prev && Math.hypot(prev[0]-p.x,prev[1]-p.z)<.27)return;
   const s=Math.sin(p.yaw),c=Math.cos(p.yaw),next=[p.x,p.z];
   const spec=Drive.models[p.type];
   for(const side of spec.bike?[0]:[-.83,.83]){
-   for(const k of [-.104,.104])next.push(p.x+s*spec.base*.5+c*(side+k),.024,p.z+c*spec.base*.5-s*(side+k));
+   for(const k of [-.104,.104])next.push(p.x+s*spec.base*.5+c*(side+k),p.ground+.024,p.z+c*spec.base*.5-s*(side+k));
   }
   if(prev) for(const j of spec.bike?[2]:[2,8]){
    const va=prev.slice(j,j+3),vb=prev.slice(j+3,j+6),vc=next.slice(j,j+3),vd=next.slice(j+3,j+6);
@@ -27,6 +27,29 @@ function trails(scene){
   prev=next;
  };
 }
+window.makeTyreMarks=trails;
+// A damped camera mount follows chassis loads, with a little extra lag in
+// slides. Exact spring integration keeps the response independent of FPS.
+function rideCamera(){
+ const mount={bank:0,surge:0,slide:0};
+ let bankRate=0,surgeRate=0;
+ return function(p,dt,reset){
+  if(reset){
+   mount.surge=mount.bank=mount.slide=bankRate=surgeRate=0;
+   return mount;
+  }
+  const speed=Math.abs(p.v),decay=Math.exp(-13*dt);
+  const longitudinal=clamp(p.acc,-1.65,1.32),lateral=clamp(p.lat,-1.7,1.7);
+  const a=mount.surge-longitudinal,b=surgeRate+13*a;
+  const c=mount.bank-lateral,d=bankRate+13*c;
+  mount.surge=longitudinal+(a+b*dt)*decay;surgeRate=(surgeRate-13*b*dt)*decay;
+  mount.bank=lateral+(c+d*dt)*decay;bankRate=(bankRate-13*d*dt)*decay;
+  const heading=clamp(Math.atan2(p.side,Math.max(speed,4)),-.56,.56);
+  mount.slide=follow(mount.slide,heading*clamp((speed-1)/11,0,1),7,dt);
+  return mount;
+ };
+}
+window.makeRideCamera=rideCamera;
 function gate(scene){
  const group=new T.Group();scene.add(group);
  const map=document.createElement('canvas');map.width=128;map.height=256;
@@ -99,8 +122,8 @@ function roadReflections(scene,camera,w){
   fragmentShader:`varying vec2 q;varying vec3 tint;varying vec2 world;
    float hash(vec2 p){return fract(sin(dot(p,vec2(41.53,29.61)))*13301.49);}
    void main(){
-    float grain=hash(floor(world*vec2(17.,25.)));
-    float x=q.x+.23*(grain-.5);
+    float grain=hash(floor(world*vec2(88.,130.)));
+    float x=q.x+.18*(grain-.5);
     float fade=1.-smoothstep(.04,1.,abs(q.y));
     float a=(.76*exp(-abs(x)*6.)+.24*exp(-abs(x)*2.))*(.35+grain)*fade*fade;
     gl_FragColor=vec4(tint,a);
@@ -128,9 +151,10 @@ function roadReflections(scene,camera,w){
  return s=>{
   const {wet,night}=s.climate;
   marks.count=0;
-  if(wet<.02||s.p.x>635||Math.abs(s.p.z)>650||eye.y<.05)return;
+  const downtown=w.region.inMetro(s.p.x,s.p.z);
+  if(wet<.02||!downtown&&(s.p.x>635||Math.abs(s.p.z)>650)||eye.y<.05)return;
   const light=wet*(.31+night*.68);
-  if(night>.01){
+  if(night>.01&&!downtown){
    for(const [x,z] of w.lamps){
     if(Math.abs(x-eye.x)>75||Math.abs(z-eye.z)>75)continue;
     streak(x,z,8,1.12,0xffbf71,light*.6);
@@ -138,8 +162,8 @@ function roadReflections(scene,camera,w){
    for(const e of w.entries)streak(e.x,e.z,3,2.18,0x51e4ff,light*.45);
   }
   for(const a of s.cars){
-   if(a.hidden||a.road||Math.abs(a.x-eye.x)>55||Math.abs(a.z-eye.z)>55)continue;
-   const sn=Math.sin(a.yaw),cs=Math.cos(a.yaw);
+   if(a.hidden||Math.abs(a.ground||0)>.15||Math.abs(a.x-eye.x)>55||Math.abs(a.z-eye.z)>55)continue;
+   const yaw=a.yaw+(a.skew||0),sn=Math.sin(yaw),cs=Math.cos(yaw);
    const back=(eye.x-a.x)*sn+(eye.z-a.z)*cs>0;
    const end=back?2.21:-2.21;
    for(const dx of [-.66,.66]){
@@ -154,6 +178,67 @@ function roadReflections(scene,camera,w){
    }
   }
   marks.instanceMatrix.needsUpdate=true;marks.instanceColor.needsUpdate=true;
+ };
+}
+// Each pair of low beams and the rear brake lamps share two instanced
+// footprints. Their planes follow road grade, including ramps and bridges.
+function trafficLighting(scene,camera,capacity){
+ const plane=new T.PlaneGeometry(1,1);
+ plane.rotateX(-Math.PI/2);
+ const material=new T.ShaderMaterial({
+  transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  vertexShader:`varying vec2 q;varying vec3 tint;
+   void main(){
+    q=uv;tint=instanceColor;
+    gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`varying vec2 q;varying vec3 tint;
+   void main(){
+    float along=q.y;
+    float red=step(tint.b,tint.r*.3);
+    float halfTrack=mix(.082,.182,red);
+    float width=mix(.045+along*.24,.115+along*.15,red);
+    float spread=(abs(q.x-.5)-halfTrack)/width;
+    float beam=exp(-spread*spread*1.33);
+    // Broad edges, two brighter cores and a softer cutoff in the distance.
+    float nearFade=smoothstep(.0,mix(.13,.26,red),along);
+    float falloff=(1.-smoothstep(.18,1.,along))*nearFade;
+    gl_FragColor=vec4(tint,beam*falloff);
+   }`
+ });
+ const pools=new T.InstancedMesh(plane,material,capacity*2);
+ pools.frustumCulled=false;pools.renderOrder=2;
+ const pose=new T.Object3D(),color=new T.Color();
+ pools.setColorAt(0,color);pools.instanceMatrix.setUsage(T.DynamicDrawUsage);
+ pools.instanceColor.setUsage(T.DynamicDrawUsage);scene.add(pools);
+ function beam(a,back,intensity){
+  const yaw=a.yaw+(a.skew||0),pitch=a.pitch||0;
+  const length=back?3.45:13.7;
+  const along=(back?1:-1)*(1.95+length/2);
+  const horizontal=along*Math.cos(pitch);
+  pose.position.set(a.x+horizontal*Math.sin(yaw),(a.ground||0)+.044-along*Math.sin(pitch),a.z+horizontal*Math.cos(yaw));
+  pose.rotation.set(back?-pitch:pitch,back?yaw+Math.PI:yaw,0,'YXZ');
+  pose.scale.set(back?3.6:8.3,1,length);
+  pose.updateMatrix();
+  pools.setMatrixAt(pools.count,pose.matrix);
+  color.setHex(back?0xff341a:0xfff4de).multiplyScalar(intensity);
+  pools.setColorAt(pools.count++,color);
+ }
+ return ({cars,climate},quality)=>{
+  pools.count=0;
+  const limit=quality==='Light'?48:94;
+  const dark=clamp(climate.night*1.3+climate.rain*.45+climate.fog*40,0,1);
+  const wet=climate.wet;
+  for(const a of cars){
+   if(a.hidden||dark<.08&&!a.braking)continue;
+   const dist2=(a.x-camera.position.x)**2+(a.z-camera.position.z)**2;
+   if(dist2>=limit*limit)continue;
+   const power=(1-dist2/(limit*limit))**2;
+   if(dark>.08)beam(a,false,power*dark*(.185+.097*wet));
+   if(a.braking||dark>.08)beam(a,true,power*(a.braking?.13+.13*dark+.12*wet:.041*dark));
+  }
+  pools.visible=pools.count>0;
+  if(pools.visible)pools.instanceMatrix.needsUpdate=pools.instanceColor.needsUpdate=true;
  };
 }
 function streetLights(scene,w){
@@ -207,7 +292,8 @@ function streetLights(scene,w){
  };
 }
 window.createView=function(canvas,w,cars) {
- const renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance',alpha:false});
+ const renderer=new T.WebGLRenderer({canvas,antialias:false,powerPreference:'high-performance',alpha:false});
+ const finish=createFinish(renderer);
  renderer.shadowMap.enabled=true;
  renderer.shadowMap.type=T.PCFSoftShadowMap;
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(54,innerWidth/innerHeight,.115,1020);
@@ -217,6 +303,7 @@ window.createView=function(canvas,w,cars) {
  const countryPeople=buildCountryPeople(scene,w);
  const streetscape=buildStreetscape(scene,w);
  const reflections=roadReflections(scene,camera,w);
+ const trafficPools=trafficLighting(scene,camera,cars.length);
  const lights=streetLights(scene,w),effects=makeEffects(scene,camera,w.region);
  const rooms=new Map();
  function room(info){
@@ -229,13 +316,31 @@ window.createView=function(canvas,w,cars) {
  }
  const regional=buildHighways(scene,w.region);
  const land=buildLand(scene,w.region);
+ const mainland=new T.Group();
+ mainland.position.x=w.region.metro.x;
+ mainland.visible=false;scene.add(mainland);
+ const townPoint=[{x:0,z:0}];
+ let downtown,avenues,foliage;
+ function metro(p,climate,time){
+  mainland.visible=w.region.inMetro(p.x,p.z,780);
+  if(!mainland.visible)return;
+  if(!downtown){
+   downtown=buildMetroBuildings(mainland,true);
+   avenues=buildMetroStreets(mainland,true);
+  }
+  townPoint[0].x=p.x-mainland.position.x;townPoint[0].z=p.z;
+  downtown(townPoint,climate,quality,time);
+  avenues(townPoint,climate,quality,time,renderer.pacificPressure);
+  if(!foliage&&(quality==='High'||quality==='Ultra'))foliage=buildMetroFoliage(mainland,true);
+  foliage?.(townPoint,climate,quality,time);
+ }
  const skid=trails(scene),showGate=gate(scene);
  const actors=cars.map((a,i)=>{
   const model=createCar(paint[(i*5+2)%paint.length],a.type,true);
   scene.add(model);model.rotation.y=a.yaw;
   return model;
  });
- let hero,walker,paintIndex=0,camYaw=0,orbit=0,elev=0,cam=0,quality='Auto',scale=1;
+ let hero,walker,paintIndex=0,camYaw=0,orbit=0,elev=0,cam=0,quality='Auto';
  const garage={},reflect=new Map();
  function register(m){
   m.traverse(o=>{
@@ -253,6 +358,7 @@ window.createView=function(canvas,w,cars) {
   for(const [m,intensity] of reflect)m.envMapIntensity=intensity;
   hero.visible=true;hero.position.set(0,.013,0);hero.rotation.set(0,0,0);
   hero.userData.update(0,0,0,false,true,0,0,false);
+  hero.userData.streetLighting?.(w,0);
   studio.shade.scale.set(bike?1.8:3.84,bike?3.3:6.97,1);
   camera.fov=portrait?48:39;
   const dist=(bike?4.2:7.7)*Math.max(1,(portrait?.83:1.58)/camera.aspect);
@@ -282,14 +388,20 @@ window.createView=function(canvas,w,cars) {
   scene.add(hero);
  }
  select('sport');
+ const pace=Motion.pacing();
+ let adaptive=true;
  function resolution(){
-  const pixel=Math.min(devicePixelRatio,Math.sqrt(2073600/innerWidth/innerHeight));
-  renderer.setPixelRatio(quality==='High'?Math.min(devicePixelRatio,1.65):quality==='Light'?Math.min(.77,pixel):pixel*scale);
-  renderer.setSize(innerWidth,innerHeight,false);
+  const ratio=Motion.pixelRatio(quality,innerWidth,innerHeight,devicePixelRatio,
+   pace.pressure,renderer.capabilities.maxTextureSize);
+  if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
+  if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio))
+   renderer.setSize(innerWidth,innerHeight,false);
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
  }
- function graphics(v) {
-  quality=v;scale=1;
+ function graphics(v,autoUltra=true) {
+  quality=v;renderer.pacificQuality=v;
+  adaptive=v!=='Ultra'||autoUltra;
+  pace.reset();renderer.pacificPressure=0;
   const shadows=v!=='Light';
   if(renderer.shadowMap.enabled!==shadows){
    renderer.shadowMap.enabled=shadows;
@@ -299,47 +411,48 @@ window.createView=function(canvas,w,cars) {
   resolution();
  }
  resolution();addEventListener('resize',resolution);
- let distance=6.24,prevSpeed=0,frames=0,seconds=0,smoothed=60,elapsed=0,dmg=0;
+ const ride=rideCamera(),rig=Motion.chase();
+ let lastCamera='';
+ let distance=6.24,dmg=0;
  const to=new T.Vector3();
- function draw(s,dt,reset=false){
-  const {time,mode,climate,inside}=s,p=inside?.p||s.p;
+ function draw(s,dt,reset=false,pose=s.p){
+  const {time,mode,climate,inside}=s,p=inside?.p||pose;
   if(mode==='garage'){inspectCar(s,dt);return}
+  // Resizing clears WebGL's drawing buffer. Adapt before rendering so a
+  // change of pixel ratio never presents an empty frame to the player.
+  measure(dt);
   if(preview){preview=false;reset=true}
   if(!s.test&&hero.parent!==scene)scene.add(hero);
   const bike=Drive.models[p.type].bike;
   const walking=!!s.parked;
-  const velocity=Math.abs(p.v),factor=clamp(velocity/56,0,1);
-  if(reset){camYaw=p.yaw;orbit=elev=0;prevSpeed=velocity;dmg=0}
+  const short=cam===2&&!s.rear&&!walking;
+  const cameraMode=walking?'walk':s.rear?'rear':cam;
+  const modeChanged=cameraMode!==lastCamera;lastCamera=cameraMode;
+  rig.update(p,dt,reset||modeChanged,short||walking);
+  const factor=clamp(rig.speed/61,0,1);
+  if(reset){camYaw=p.yaw;orbit=elev=0;dmg=0}
   if(!s.dragging){
    orbit=follow(orbit,0,6,dt);elev=follow(elev,0,6,dt);
   }
 
-  camYaw=follow(camYaw,p.yaw,inside?18:11+factor*5,dt);
-  const yaw=camYaw+orbit+(s.rear?Math.PI:0),short=cam===2&&!s.rear&&!walking;
+  camYaw=walking?follow(camYaw,p.yaw,inside?18:13,dt):rig.yaw;
+  const mount=ride(p,dt,reset||walking);
+  const yaw=camYaw+orbit+(s.rear?Math.PI:short?0:-mount.slide*.55);
   const tall=cam===1&&!walking;
   const width=Math.min(1,camera.aspect/1.15);
   const fov=(short?71:54)+factor*13+(1-width)*21;
-  distance=(walking?3.91:short?bike?-.55:-1.27:tall?8.05:bike?4.4:6.18)+(1-width)*2+factor*.68;
+  distance=(walking?3.91:short?bike?-.55:-1.27:tall?8.05:bike?4.4:6.18)+(1-width)*2+factor*.68+(short?0:mount.surge*.145);
   const lift=(walking?2.02:short?1.19:tall?3.72:bike?1.86:2.17)+elev*(short?.15:1)+factor*.31;
-  const slosh=(velocity-prevSpeed)*.035;prevSpeed=velocity;
+  const slosh=mount.surge*(short?.035:.018);
   dmg=Math.max(p.impact>4?clamp(p.impact*.007,0,.19):0,dmg-dt*.52);
-  let dist=distance;
-  // Pull the chase camera forward when the view ray would enter a building.
-  if(dist>0&&!inside&&!s.test){
-   const sin=Math.sin(yaw),cos=Math.cos(yaw);
-   for(let j=1;j<distance;j+=.5){
-    const x=p.x+sin*j,z=p.z+cos*j;
-    if(w.near(x,z,p.ground).some(o=>!o.r && o.a<300 && o.b<300 && Math.abs(x-o.x)<o.a+.21 && Math.abs(z-o.z)<o.b+.21)){
-     dist=Math.max(1.35,j-.47);break;
-    }
-   }
-  }
-  const shake=dmg*(Math.random()-.5);
+  const dist=rig.clearance(inside||s.test?null:w,p,yaw,distance,dt);
+  const look=s.rear||s.dragging||walking?0:rig.look;
+  const shake=dmg*Math.sin(time*72)*.42;
   const pitch=(p.pitch||0)*Math.cos(yaw-p.yaw);
   camera.position.set(p.x+Math.sin(yaw)*dist+shake,lift+p.ground+shake+slosh-Math.sin(pitch)*dist,p.z+Math.cos(yaw)*dist);
   const tilt=(walking?.185:short?.068:tall?.25:.133)+elev*.115+(1-width)*.043;
 
-  camera.rotation.order='YXZ';camera.rotation.set(-tilt+pitch,yaw,-p.lat*.022+shake*.057);
+  camera.rotation.order='YXZ';camera.rotation.set(-tilt+pitch+mount.surge*(short?.023:.009),yaw+look,-mount.bank*.022+shake*.057);
   camera.fov=fov;camera.updateProjectionMatrix();camera.updateMatrixWorld();
   if(s.goal&&!inside){
    to.set(s.goal[0],(s.goal[2]||0)+5.5,s.goal[1]).project(camera);
@@ -385,12 +498,13 @@ window.createView=function(canvas,w,cars) {
   hero.userData.damage?.(car.hit||null);
   hero.visible=!short;hero.position.set(car.x,car.ground+.003,car.z);hero.rotation.set(car.pitch||0,car.yaw,0,'YXZ');
   hero.userData.update(dt,car.v,car.steer,!walking&&s.braking,lamps&&!walking,car.lat,car.acc,!walking);
+  hero.userData.streetLighting?.(w,s.test?0:climate.night);
   if(s.test){
    if(!straight)straight=buildStraight(renderer,camera);
    straight(s,hero,yaw);
    return;
   }
-  lights(s,car);reflections(s);
+  lights(s,car);reflections(s);trafficPools(s,quality);
   for(let i=0;i<cars.length;i++){
    const a=cars[i],model=actors[i];
    model.visible=!a.hidden&&(a.x-p.x)**2+(a.z-p.z)**2<225**2;
@@ -409,22 +523,23 @@ window.createView=function(canvas,w,cars) {
    coast(dt,p.x,p.z,time,climate);
    city(dt,p.x,p.z,time,climate.night,climate.weather,s);
   }
+  metro(p,climate,time);
   regional(dt,p.x,p.z,time,climate);
   land(dt,p.x,p.z,time,climate);
   countryPeople(dt,p.x,p.z,time,climate.night,climate.weather,s);
   streetscape(s);
   effects(s,dt,reset);
+  if(mainland.visible&&quality==='Ultra')avenues.reflect?.(renderer,scene,camera);
   renderer.render(scene,camera);
-  frames++;seconds+=dt;elapsed+=dt;
-  if(seconds>=1.4){
-   smoothed=frames/seconds;frames=0;seconds=0;
-   if(quality==='Auto'&&elapsed>3.5&&scale>.68 && smoothed<32){
-    scale=Math.max(.68,scale-.12);resolution();
-   }
+ }
+ function measure(dt){
+  if(pace.step(dt,quality,adaptive)){
+   renderer.pacificPressure=pace.pressure;
+   resolution();
   }
  }
- return {draw,room,select,graphics,carColors,cycle(){cam=(cam+1)%3;return cam},
+ return {renderer,measure,finish,draw(s,dt,reset,pose){draw(s,dt,reset,pose);finish()},room,select,graphics,carColors,cycle(){cam=(cam+1)%3;return cam},
   rotate(dx,dy){orbit-=dx*.008;elev=clamp(elev+dy*.007,-.62,2.05)},
-  inspect(){return {fps:Math.round(smoothed),scale,draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,paintIndex}}};
+  inspect(){return {fps:Math.round(pace.fps),renderWidth:canvas.width,renderHeight:canvas.height,scale:renderer.getPixelRatio(),pressure:pace.pressure,adaptive,draws:renderer.info.render.calls,triangles:renderer.info.render.triangles,paintIndex}}};
 };
 })();
