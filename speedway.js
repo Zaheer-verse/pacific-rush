@@ -17,7 +17,7 @@ function leave(state){
  Object.assign(state,state.test.saved,{test:null,gear:0,rpm:950,braking:false});
 }
 const empty=[];
-function step(s,gas,turn,drift,dt){
+function step(s,gas,turn,drift,dt,brake=false){
  const t=s.test,p=s.p;
  const before=p.v*3.6;
  if(t.finished){
@@ -28,8 +28,8 @@ function step(s,gas,turn,drift,dt){
   Drive.tick(p,{gas:brake,turn:0,drift:false},dt,world,empty);
   return false;
  }
- s.braking=gas*p.v<0||drift;
- Drive.tick(p,{gas,turn,drift},dt,world,empty);
+ s.braking=brake||gas*p.v<0||drift;
+ Drive.tick(p,{gas,turn,drift,brake},dt,world,empty);
  const speed=p.v*3.6;
  if(!t.hundred&&speed>=100&&before<100)t.hundred=t.elapsed+dt*(100-before)/(speed-before);
  if(gas||t.elapsed)t.elapsed+=dt;

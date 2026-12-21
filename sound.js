@@ -6,9 +6,15 @@
   let motor, induction, surf, wind, rub, squeal, gravel, noise, rain, spray, gust;
   let oldGear=0, impact=0, lastHit=-1, shiftUntil=0, time=0;
   let thunderAt=0, lastFlash=-10, flash=0, stepPhase=0;
+  let whistle,boostAir,compressor=0,previousLoad=0,releaseAt=0,model='';
+  let loops=[],recordKey='',toneShape;
+  const sampleBank={
+    chiron:'chiron',chiron300:'chiron',h2r:'ninja',m1000rr:'ninja',s1000rr:'ninja',
+    bike:'ninja',sport:'v8',muscle:'v8',scrambler:'twin'
+  };
   // Bank, rev scale, exhaust level and intake brightness.
   const engines={
-    f80:      [1,1,.95,1.23],
+    f80:      [5,1,.95,1.23],
     chiron:   [4,1,1.08,.82],
     chiron300:[4,1,1.11,.91],
     h2r:      [2,1,.91,1.43],
@@ -52,27 +58,95 @@
     return {level:level.gain,hz:shape.frequency};
   }
 
+  // Only the current vehicle keeps live audio sources. Fade the existing
+  // loops out before retiring them, including when replacing a user clip.
+  function reloadSamples(){
+    recordKey='';
+    if(ctx){
+      const now=ctx.currentTime;
+      for(const {source,level} of loops){
+        level.setTargetAtTime(0,now,.012);
+        source.stop(now+.11);
+      }
+    }
+    loops=[];
+  }
+  function selectSamples(type){
+    const pool=window.EngineSamples;
+    const key=pool?.['custom_'+type]?.length?'custom_'+type:sampleBank[type]||'none';
+    if(key===recordKey)return;
+    reloadSamples();
+    recordKey=key;
+    const clips=pool?.[key];
+    if(!Array.isArray(clips))return;
+    for(const clip of clips){
+      // Decode the bank locally so double-clicking index.html works offline.
+      if(!Number.isFinite(clip?.rpm)||clip.rpm<=0||!clip.data)continue;
+      try{
+        const raw=atob(clip.data);
+        if(raw.length<480||raw.length%2)continue;
+        const buffer=ctx.createBuffer(1,raw.length/2,24000);
+        const data=buffer.getChannelData(0);
+        for(let i=0;i<data.length;i++){
+          const pcm=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);
+          data[i]=(pcm>=32768?pcm-65536:pcm)/32768;
+        }
+        const source=ctx.createBufferSource();
+        const level=gain(toneShape);
+        source.buffer=buffer;
+        source.loop=true;
+        source.connect(level);
+        source.start();
+        loops.push({source,level:level.gain,rpm:clip.rpm});
+      }catch{ /* A bad custom clip leaves the synthesized motor available. */ }
+    }
+    loops.sort((a,b)=>a.rpm-b.rpm);
+  }
+  function recordings(to,rev,throttle,volume,brightness){
+    if(!loops.length)return 0;
+    // Equal-power blend between adjacent RPM bands, measured in octaves.
+    let low=0;
+    while(low+1<loops.length&&loops[low+1].rpm<=rev)low++;
+    const high=Math.min(low+1,loops.length-1);
+    const angle=low===high?0:unit(Math.log(rev/loops[low].rpm)/Math.log(loops[high].rpm/loops[low].rpm))*Math.PI*.5;
+    const custom=recordKey.startsWith('custom_');
+    const outside=Math.max(1,loops[0].rpm/rev,rev/loops[loops.length-1].rpm);
+    // Avoid exaggerated pitch shifts far outside the recorded range.
+    const presence=(custom?.93:.79)*(1-.62*unit((outside-1.7)/2.45));
+    const count=loops.length;
+    for(let i=0;i<count;i++){
+      const {source,level,rpm}=loops[i];
+      const mix=i===low?Math.cos(angle):i===high?Math.sin(angle):0;
+      const speed=Math.max(.49,Math.min(2.65,rev/rpm));
+      to(source.playbackRate,speed,.027);
+      to(level,mix*volume*presence*(.24+.17*unit(rev/6700)+.37*throttle),.029);
+    }
+    to(toneShape.frequency,Math.min(11600,brightness*(1550+rev*.36+throttle*3100)));
+    return presence;
+  }
+
   // The oscillator spans a full four-stroke cycle (two revolutions).
   // Uneven exhaust pulses and their overtones give each engine its own cadence.
-  function engine(cylinders) {
+  function engine(cylinders,f80=false) {
     const level=gain(bus);
     const air=filter(level,'lowpass',560,.56);
     const real=new Float32Array(65), imag=new Float32Array(65);
-    const pulse={
+    const pulse=f80?[1,.71,.92,.76,.95,.74]:{
       16:[1,.56,.8,.71,.92,.65,.84,.68,.87,.7,.9,.51,.89,.76,.86,.81],
       8:[1,.51,.78,.45,.93,.76,.41,.82],6:[1,.49,.85,.73,.95,.41],
       4:[1,.83,.94,.8],2:[1,.91]
     }[cylinders];
     for(let n=1;n<65;n++){
-      const rolloff=1/(1+(n/15)**1.37);
+      const rolloff=1/(1+(n/(f80?24:15))**1.37);
       for(let k=0;k<cylinders;k++) {
         // A 270-degree parallel twin fires at 0 and 270 of 720 degrees.
-        const offset=cylinders===2?k*.375:(k+.041*Math.sin(7*k))/cylinders;
+        const offset=cylinders===2?k*.375:f80?k/6:(k+.041*Math.sin(7*k))/cylinders;
         const phase=2*Math.PI*n*offset;
         imag[n]+=pulse[k]*Math.cos(phase)*rolloff;
         real[n]+=pulse[k]*Math.sin(phase)*rolloff;
       }
       imag[n]+=(n===cylinders/2?1.85:0);
+      if(f80&&(n===12||n===18))imag[n]+=1.4;
     }
     const osc=ctx.createOscillator();
     osc.setPeriodicWave(ctx.createPeriodicWave(real,imag));
@@ -98,7 +172,14 @@
         noise=ctx.createBuffer(1,Math.round(ctx.sampleRate*3.7),ctx.sampleRate);
         const values=noise.getChannelData(0);
         for(let i=0;i<values.length;i++)values[i]=Math.random()*2-1;
-        motor=[8,6,4,2,16].map(engine);
+        motor=[8,6,4,2,16].map(n=>engine(n));
+        motor.push(engine(6,true));
+        toneShape=filter(filter(bus,'highpass',34,.71),'lowpass',3600,.71);
+        const whineLevel=gain(bus),tone=ctx.createOscillator();
+        tone.connect(whineLevel);
+        tone.start();
+        whistle={level:whineLevel.gain,hz:tone.frequency};
+        boostAir=hiss('bandpass',1900,2.1);
         induction=hiss('bandpass',470,1.5);
         wind=hiss('lowpass',820,.2);
         surf=hiss('bandpass',467,.57);
@@ -213,6 +294,31 @@
     }
   }
 
+  function boost(type,rev,load,now,dt,to){
+    const h2=type==='h2r',w16=type==='chiron'||type==='chiron300',f80=type==='f80';
+    const power=unit(rev/(h2?13300:w16?6680:8650));
+    // Mechanical supercharger follows crank speed. Exhaust-driven turbo
+    // speed responds to load with lag, and the W16 opens a second pair.
+    const target=h2?power*(.27+.73*load):w16||f80?power*load:0;
+    const lag=h2?.032:f80?.082:target>compressor?.22:.31;
+    compressor+=(target-compressor)*(1-Math.exp(-dt/lag));
+    const stage=w16?unit((rev-3420)/680):0;
+    const pitch=h2?rev*9.2/60:820+compressor*(f80?1820:1350);
+    to(whistle.hz,pitch,.023);
+    to(whistle.level,compressor*(h2?.029:f80?.011:.007),.035);
+    to(boostAir.hz,h2?pitch*1.54:pitch*(1.16+.16*stage),.051);
+    to(boostAir.level,compressor*(h2?.085:w16?.124+.035*stage:.112),.051);
+    if((h2||w16||f80)&&previousLoad>.53&&load<.27&&compressor>.25&&now>releaseAt){
+      releaseAt=now+.31;
+      burst(now,h2?5200:3900,compressor*(h2?.17:.33),h2?.16:.32);
+      if(h2){
+        note(now,pitch*1.22,pitch*.76,compressor*.035,.086);
+        note(now+.062,pitch,pitch*.49,compressor*.021,.11);
+      }
+    }
+    previousLoad=load;
+  }
+
   function update(dt,p,gas,rpm,gear,on,walking=false,climate=null,indoor=false) {
     enabled=!!on;
     if(!ctx)return;
@@ -223,7 +329,7 @@
       to(bus.gain,level,.012);
       masterLevel=level;
     }
-    if(!enabled){thunderAt=0;flash=climate?.flash||0;return}
+    if(!enabled){thunderAt=previousLoad=0;flash=climate?.flash||0;return}
     time+=dt;
     const speed=walking?0:Math.abs(p.v), road=unit(speed/55);
     const wet=weather(now,climate,indoor,road);
@@ -235,9 +341,18 @@
         footstep(now,indoor,wet,running);
       }
     }else stepPhase=0;
-    const [index,ratio,volume,brightness]=engines[p.type]||engines.sport;
+    if(model!==p.type){
+      model=p.type;
+      oldGear=gear;
+      compressor=previousLoad=releaseAt=shiftUntil=0;
+    }
+    selectSamples(p.type);
+    const [index,ratio,volume,baseBrightness]=engines[p.type]||engines.sport;
     const bike=!!Drive.models[p.type].bike;
-    const rev=Math.min(16000,Math.max(720,rpm||820))*ratio;
+    const bmw=p.type==='m1000rr'||p.type==='s1000rr';
+    const rev=Math.min(16000,Math.max(bmw?1270:720,rpm||820))*ratio;
+    const lift=bmw?unit((rev-8600)/800):0;
+    const brightness=baseBrightness*(1+lift*(p.type==='m1000rr'?.23:.16));
     const load=unit(Math.abs(gas))*(gas*p.v<-.04?0:1);
     if(gear!==oldGear){
       if(oldGear>0 && gear>0 && speed>4){
@@ -247,18 +362,21 @@
       oldGear=gear;
     }
     const throttle=walking?0:now<shiftUntil?.06:load;
+    const recorded=recordings(to,rev,throttle,walking?0:volume,brightness);
+    if(walking)compressor=previousLoad=0;
+    boost(walking?'':p.type,rev,walking?0:load,now,dt,to);
     const pitch=rev/120+.039*Math.sin(time*18)+.025*Math.sin(time*32);
     for(let i=0;i<motor.length;i++){
       const bank=motor[i];
       const active=!walking&&i===index;
-      to(bank.level,active?volume*(.109+.076*road+.184*throttle):0);
+      to(bank.level,active?volume*(1-recorded)*(.109+.076*road+.184*throttle):0);
       if(active){
         to(bank.hz,pitch,now<shiftUntil?.028:.062);
         to(bank.cutoff,brightness*(370+rev*.106+throttle*(490+rev*.182)));
       }
     }
-    to(induction.hz,220+rev*.177);
-    to(induction.level,throttle*(.057+.087*road));
+    to(induction.hz,220+rev*(p.type==='f80'?.226:.177)+lift*390);
+    to(induction.level,throttle*(.057+.087*road+.047*lift));
     to(wind.level,(bike?.42:.282)*road**1.47);
     to(wind.hz,487+road*1380);
     const loose=p.paved===false||(p.x<=633&&p.ground>.09&&p.ground<.17);
@@ -282,5 +400,5 @@
     impact=p.impact||0;
   }
 
-  window.MotorSound={unlock,update,chime};
+  window.MotorSound={unlock,update,chime,reloadSamples};
 })();
